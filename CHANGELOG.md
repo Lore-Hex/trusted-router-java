@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Support the `verified` privacy floor with data collection denied. The existing `confidential` spelling remains available.
+
 ## 0.4.0 — 2026-09-20
 
 - Signed inference receipt verification for compact and flattened JWS, strict duplicate-member
