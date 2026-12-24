@@ -91,6 +91,12 @@ final class RequestBuilderTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test void verifiedProviderRequiresTheVerifiedFloorAndDeniesCollection() {
+        JsonObject value = ProviderPreferences.verified().toJson();
+        assertThat(value.get("min_privacy").getAsString()).isEqualTo("verified");
+        assertThat(value.get("data_collection").getAsString()).isEqualTo("deny");
+    }
+
     @Test void confidentialProviderPreferencesAreExactAndFailClosed() {
         JsonObject maxPrice = new JsonObject();
         maxPrice.addProperty("prompt", 1.25);

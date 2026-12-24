@@ -24,6 +24,8 @@ public final class ProviderPreferences {
      * Requires confidential compute with end-to-end encryption.
      */
     public static final String PRIVACY_CONFIDENTIAL = "confidential";
+    /** Verified inference privacy floor. */
+    public static final String PRIVACY_VERIFIED = "verified";
 
     private final JsonObject value;
 
@@ -54,6 +56,14 @@ public final class ProviderPreferences {
      */
     public static ProviderPreferences confidential() {
         return builder().minimumPrivacy(PRIVACY_CONFIDENTIAL).build();
+    }
+
+    /**
+     * Requires verified inference without data collection.
+     * @return preferences requiring verified inference
+     */
+    public static ProviderPreferences verified() {
+        return builder().minimumPrivacy(PRIVACY_VERIFIED).dataCollection("deny").build();
     }
 
     /**
@@ -175,7 +185,7 @@ public final class ProviderPreferences {
          */
         public Builder minimumPrivacy(String privacy) {
             requireOneOf("minimumPrivacy", privacy,
-                    "any", "no_store", "zdr", "confidential", "e2e", "e2ee");
+                    "any", "no_store", "zdr", "verified", "confidential", "e2e", "e2ee");
             value.addProperty("min_privacy", privacy.toLowerCase(Locale.ROOT));
             return this;
         }
