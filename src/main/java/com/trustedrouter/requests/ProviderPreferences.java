@@ -26,6 +26,8 @@ public final class ProviderPreferences {
     public static final String PRIVACY_CONFIDENTIAL = "confidential";
     /** Verified inference privacy floor. */
     public static final String PRIVACY_VERIFIED = "verified";
+    /** Privacy floor for the providers on TrustedRouter's Trusted list. */
+    public static final String PRIVACY_TRUSTED = "trusted";
 
     private final JsonObject value;
 
@@ -185,7 +187,7 @@ public final class ProviderPreferences {
          */
         public Builder minimumPrivacy(String privacy) {
             requireOneOf("minimumPrivacy", privacy,
-                    "any", "no_store", "zdr", "verified", "confidential", "e2e", "e2ee");
+                    "any", "no_store", "zdr", "verified", "trusted", "confidential", "e2e", "e2ee");
             value.addProperty("min_privacy", privacy.toLowerCase(Locale.ROOT));
             return this;
         }

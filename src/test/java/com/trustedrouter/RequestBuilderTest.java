@@ -97,6 +97,12 @@ final class RequestBuilderTest {
         assertThat(value.get("data_collection").getAsString()).isEqualTo("deny");
     }
 
+    @Test void trustedPrivacyFloorIsAccepted() {
+        JsonObject value = ProviderPreferences.builder()
+                .minimumPrivacy(ProviderPreferences.PRIVACY_TRUSTED).build().toJson();
+        assertThat(value.get("min_privacy").getAsString()).isEqualTo("trusted");
+    }
+
     @Test void confidentialProviderPreferencesAreExactAndFailClosed() {
         JsonObject maxPrice = new JsonObject();
         maxPrice.addProperty("prompt", 1.25);
