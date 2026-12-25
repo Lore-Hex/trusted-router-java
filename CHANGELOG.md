@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- Accept `trusted` as a minimum privacy level (`ProviderPreferences.PRIVACY_TRUSTED`). It asks for the
+  providers on TrustedRouter's Trusted list.
+
 ## 0.4.1
 
 - Support the `verified` privacy floor with data collection denied. The existing `confidential` spelling remains available.
