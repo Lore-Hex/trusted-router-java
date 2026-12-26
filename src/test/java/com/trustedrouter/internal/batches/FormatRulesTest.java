@@ -307,6 +307,17 @@ class FormatRulesTest {
         }
     }
 
+    /** What comes in an answer of the API may have been written by a program that spells a number in its own way. */
+    @Test
+    void aWholeNumberInAnySpellingIsWrittenInTheOneOfItsFormat() throws Exception {
+        String text = new String(JsonText.ascii(sample("final summary")), StandardCharsets.US_ASCII);
+        for (String spelled : List.of("1.0", "1e0", "10e-1")) {
+            String other = text.replace("\"failed\":1", "\"failed\":" + spelled);
+            assertThat(other).isNotEqualTo(text);
+            assertThat(Schema.FINAL_SUMMARY.rebuild(StrictJson.read(latin1(other)).value)).isEqualTo(latin1(text));
+        }
+    }
+
     @Test
     void anObjectThatIsWrittenAgainHasItsSizeAsWell() throws Exception {
         JsonObject detail = sample("sealed detail of a validation error");

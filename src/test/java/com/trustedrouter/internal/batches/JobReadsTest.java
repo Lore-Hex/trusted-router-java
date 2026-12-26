@@ -555,6 +555,16 @@ class JobReadsTest {
     }
 
     @Test
+    void theResultsSettleACreateWhoseOutcomeWasNotKnownToo() throws Exception {
+        World.Given given = world.sealed();
+        given.batch().ended = true;
+        assertThat(all(given.job().results())).hasSize(3);
+        assertThat(world.stored().get("state").getAsString()).isEqualTo("accepted");
+        assertThat(world.stored().has("receipt")).isFalse();
+        assertThat(world.body()).doesNotExist();
+    }
+
+    @Test
     void aLoopTakesTheResultsOnce() throws Exception {
         World.Given given = world.accepted();
         given.batch().ended = true;

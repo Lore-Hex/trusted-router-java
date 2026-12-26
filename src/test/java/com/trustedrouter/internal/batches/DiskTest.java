@@ -10,6 +10,7 @@ import com.trustedrouter.batches.SealedJobFileException;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -207,6 +208,32 @@ class DiskTest {
         assertThat(Thread.currentThread().isInterrupted()).isFalse();
     }
 
+    /** The second name is random as well. What has it all the same is not this call's, and is not cleaned up for it. */
+    @Test
+    void aFileThatHasTheNextPrivateNameAfterAnInterruptStays() throws Exception {
+        Path taken = Files.write(folder.resolve("taken"), utf8("of another program"));
+        List<Path> asked = new ArrayList<>();
+        NewFile created = new NewFile(new Disk() {
+            @Override
+            Path temporaryName(Path of) {
+                asked.add(of);
+                return asked.size() == 1 ? super.temporaryName(of) : taken;
+            }
+
+            @Override
+            void sync(FileChannel channel) throws IOException {
+                Thread.currentThread().interrupt();
+                super.sync(channel);
+            }
+        }, file, "shown");
+        assertThatThrownBy(() -> created.write(utf8("whole"))).isInstanceOf(FileAlreadyExistsException.class);
+        assertThat(Thread.interrupted()).isTrue();
+        created.discard();
+        assertThat(asked).hasSize(2);
+        assertThat(taken).hasContent("of another program");
+        assertThat(names()).containsExactly("taken");
+    }
+
     @Test
     void aFolderIsSyncedWhereTheSystemCanAndAnyOtherFailureIsHandedOn() {
         List<Path> synced = new ArrayList<>();
@@ -367,6 +394,28 @@ class DiskTest {
         Files.getFileAttributeView(file, BasicFileAttributeView.class).setTimes(null, null, then);
         assertThat(Disk.SYSTEM.removeChecked(file, Disk.SYSTEM.look(file))).isNull();
         assertThat(names()).isEmpty();
+    }
+
+    /** The private name is random. Whatever has it all the same is not replaced, and the checked file stays as well. */
+    @Test
+    void cleanupReplacesNothingThatHasThePrivateName() throws Exception {
+        Files.write(file, utf8("checked"));
+        Path taken = Files.write(folder.resolve("taken"), utf8("of another program"));
+        Disk unlucky = new Disk() {
+            @Override
+            boolean isWindows() {
+                return false;
+            }
+
+            @Override
+            Path temporaryName(Path of) {
+                return taken;
+            }
+        };
+        Disk.Info checked = unlucky.look(file);
+        assertThatThrownBy(() -> unlucky.removeChecked(file, checked)).isInstanceOf(FileAlreadyExistsException.class);
+        assertThat(taken).hasContent("of another program");
+        assertThat(file).hasContent("checked");
     }
 
     @Test

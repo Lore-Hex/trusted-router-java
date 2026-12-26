@@ -299,6 +299,25 @@ class JobFilesTest {
         }
     }
 
+    /** A file takes the name right after the last look at the one that has it: another thread's change waits for that. */
+    @Test
+    void theChangeOfAnotherThreadWaitsUntilTheFirstHasItsName() throws Exception {
+        JobPlace place = JobPlace.of(file);
+        FILES.writeNew(place, job.checkedBytes());
+        Thread accepting = new Thread(() -> change(place, current -> current.accepted(null)));
+        JobFiles first = new JobFiles(new Disk() {
+            @Override
+            void move(Path from, Path to) throws IOException {
+                accepting.start();
+                while (accepting.isAlive() && accepting.getState() != Thread.State.BLOCKED) { Thread.onSpinWait(); }
+                super.move(from, to);
+            }
+        });
+        first.update(place, job.view.batchId, current -> current.isAccepted() ? null : withoutIds(current));
+        accepting.join();
+        same(FILES.read(place), withoutIds(job).accepted(null));
+    }
+
     private void change(JobPlace place, JobFiles.Change change) {
         try {
             FILES.update(place, job.view.batchId, change);

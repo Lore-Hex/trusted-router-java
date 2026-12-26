@@ -27,6 +27,7 @@ import com.trustedrouter.batches.SealedCreateException;
 import com.trustedrouter.batches.SealedCreateException.Outcome;
 import com.trustedrouter.batches.SealedCreateRefusedException;
 import com.trustedrouter.batches.SealedCreateUncertainException;
+import com.trustedrouter.batches.SealedJobFileException;
 import com.trustedrouter.batches.SealedRequestRejectedException;
 import com.trustedrouter.batches.StoredSealedBatch;
 import com.trustedrouter.errors.InternalException;
@@ -835,6 +836,25 @@ class CreateAnswersTest {
                 });
             }
         }
+    }
+
+    /** It is not the stored body any more, and its name is taken again before it can have it back: both files stay. */
+    @Test
+    void aFileThatCannotHaveItsNameBackKeepsItsPrivateOneWhichTheErrorSays() throws Exception {
+        world.time.disk = new Disk() {
+            @Override
+            void move(Path from, Path to) throws IOException {
+                boolean isTheBody = from.equals(world.body());
+                if (isTheBody) { Files.write(from, Vectors.utf8("mine")); }
+                super.move(from, to);
+                if (isTheBody) { Files.write(from, Vectors.utf8("mine too")); }
+            }
+        };
+        SealedJobFileException error = (SealedJobFileException) refused("body_changed",
+                "The moved file is .orders.sealed.body.", "", world::create);
+        assertThat(Files.readString(Path.of(error.getPath()))).isEqualTo("mine");
+        assertThat(Files.readString(world.body())).isEqualTo("mine too");
+        assertThat(world.stored().get("state").getAsString()).isEqualTo("accepted");
     }
 
     /** Only a number of its own tells that it is another file, and Windows gives none. There it goes with the body. */

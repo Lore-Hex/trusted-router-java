@@ -45,6 +45,8 @@ class DirectFetchTest {
     private static final String URL = "https://unit.invalid/gcp/list.json";
     private static final HeldCertificate AUTHORITY =
             new HeldCertificate.Builder().certificateAuthority(0).commonName("unit").build();
+    @TempDir
+    Path folder;
 
     private final MockWebServer server = new MockWebServer();
 
@@ -196,7 +198,7 @@ class DirectFetchTest {
     }
 
     @Test
-    void theAuthoritiesAreTheRuntimesOwnWhateverASettingNames(@TempDir Path folder) throws Exception {
+    void theAuthoritiesAreTheRuntimesOwnWhateverASettingNames() throws Exception {
         KeyStore other = KeyStore.getInstance("PKCS12");
         other.load(null, null);
         other.setCertificateEntry("unit", AUTHORITY.certificate());
@@ -235,7 +237,7 @@ class DirectFetchTest {
     }
 
     @Test
-    void aRuntimeWithoutItsAuthoritiesIsRefused(@TempDir Path folder) {
+    void aRuntimeWithoutItsAuthoritiesIsRefused() {
         String home = System.getProperty("java.home");
         System.setProperty("java.home", folder.toString());
         try {
@@ -251,21 +253,24 @@ class DirectFetchTest {
     private void endsInTime(String what, DirectFetch fetch) throws Exception {
         long begun = System.nanoTime();
         assertThat(fetch.get(URL, 100)).as(what).isNull();
-        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begun)).as(what).isBetween(290L, 8000L);
+        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begun)).as(what).isBetween(990L, 8000L);
     }
 
     @Test
     void itEndsAfterItsTimeWhereverItIs() throws Exception {
         assertThat(DirectFetch.PATIENCE_MILLIS).isEqualTo(10_000);
         start("unit.invalid");
-        DirectFetch fetch = fetch(NAMES, Machine.REAL, 300);
+        // The first connection of a process can take long.
+        server.enqueue(answer("12345"));
+        assertThat(fetch(NAMES, Machine.REAL, DirectFetch.PATIENCE_MILLIS).get(URL, 100)).hasSize(5);
+        DirectFetch fetch = fetch(NAMES, Machine.REAL, 1000);
         server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
         endsInTime("no answer", fetch);
         server.enqueue(answer("12345").setBodyDelay(20, TimeUnit.SECONDS));
         endsInTime("no body", fetch);
         server.enqueue(answer("1".repeat(90)).throttleBody(1, 100, TimeUnit.MILLISECONDS));
         endsInTime("a body that comes slowly", fetch);
-        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(server.getRequestCount()).isEqualTo(4);
         CountDownLatch over = new CountDownLatch(1);
         endsInTime("a name lookup that does not return in time", fetch(name -> {
             try {
@@ -274,7 +279,7 @@ class DirectFetchTest {
                 Thread.currentThread().interrupt();
             }
             return NAMES.lookup(name);
-        }, Machine.REAL, 300));
+        }, Machine.REAL, 1000));
         over.countDown();
     }
 

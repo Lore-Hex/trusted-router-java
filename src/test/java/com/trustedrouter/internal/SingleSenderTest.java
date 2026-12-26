@@ -213,6 +213,28 @@ class SingleSenderTest {
         assertThat(server.getRequestCount()).isEqualTo(1);
     }
 
+    /** What OkHttp, or a caller's own client, would do about an answer or a lost connection by itself. */
+    @Test
+    void nothingIsAskedAgainUnseen() throws Exception {
+        SingleSender sender = sender(options().maxRetries(5).httpClient(new OkHttpClient.Builder()
+                .authenticator((route, response) -> response.request().newBuilder().header("Authorization", "Basic YTpi").build())
+                .build()));
+        for (Message message : List.of(create("{}"), read(10))) {
+            for (int status : new int[] {302, 307, 401, 408, 503}) {
+                server.enqueue(new MockResponse().setResponseCode(status).setHeader("Location", "/elsewhere")
+                        .setHeader("Retry-After", "0").setHeader("WWW-Authenticate", "Basic realm=\"unit\""));
+                server.enqueue(new MockResponse().setBody("the next"));
+                assertThat(sender.send(message).status()).isEqualTo(status);
+                assertThat(text(sender.send(message))).isEqualTo("the next");
+            }
+            // The connection has served already, so OkHttp would take a new one for the same request.
+            server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST));
+            server.enqueue(new MockResponse().setBody("the next"));
+            assertThat(sender.send(message).isAnswer()).isFalse();
+            assertThat(text(sender.send(message))).isEqualTo("the next");
+        }
+    }
+
     @Test
     void noOtherHostIsAskedWhenTheClientsOwnHasNoAnswer() throws Exception {
         List<String> asked = Collections.synchronizedList(new ArrayList<>());
@@ -266,7 +288,10 @@ class SingleSenderTest {
         assertThat(text(sender(options()).send(read(1000)))).isEqualTo("x".repeat(1001));
     }
 
-    /** The host announces more than it ever sends, and says nothing more: not even that it saw the end of the connection. */
+    /**
+     * The host announces more than it ever sends, or that its answer ends with the connection, and says nothing more:
+     * not even that it saw the end of the connection.
+     */
     @Test
     @Timeout(20)
     void anAnswerThatIsNotReadToItsEndHoldsNothingUp() throws Exception {
@@ -280,13 +305,13 @@ class SingleSenderTest {
                 .createServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
             Thread host = new Thread(() -> {
                 try {
-                    for (String status : List.of("200 OK", "503 Unavailable")) {
+                    for (String head : List.of("200 OK\r\nContent-Length: 1048576",
+                            "503 Unavailable\r\nContent-Length: 1048576", "200 OK", "503 Unavailable")) {
                         Socket socket = silent.accept();
                         held.add(socket);
                         BufferedSource request = Okio.buffer(Okio.source(socket));
                         while (!request.readUtf8LineStrict().isEmpty()) { Thread.onSpinWait(); }
-                        socket.getOutputStream().write(utf8("HTTP/1.1 " + status + "\r\nContent-Length: 1048576\r\n\r\n"
-                                + "x".repeat(5000)));
+                        socket.getOutputStream().write(utf8("HTTP/1.1 " + head + "\r\n\r\n" + "x".repeat(5000)));
                     }
                 } catch (IOException over) {
                     held.clear();
@@ -295,12 +320,14 @@ class SingleSenderTest {
             host.start();
             SingleSender sender = sender(options().httpClient(client)
                     .baseUrl("https://127.0.0.1:" + silent.getLocalPort() + "/v1"));
-            assertThat(sender.send(read(10)).body()).hasSize(11);
-            Reply unread = sender.send(Message.anonymousGet("/sealing-key", 10));
-            assertThat(unread.status()).isEqualTo(503);
-            assertThat(unread.body()).isEmpty();
+            for (int kind = 0; kind < 2; kind++) {
+                assertThat(sender.send(read(10)).body()).hasSize(11);
+                Reply unread = sender.send(Message.anonymousGet("/sealing-key", 10));
+                assertThat(unread.status()).isEqualTo(503);
+                assertThat(unread.body()).isEmpty();
+            }
             host.join();
-            assertThat(held).hasSize(2);
+            assertThat(held).hasSize(4);
         } finally {
             for (Socket socket : held) { socket.close(); }
         }
