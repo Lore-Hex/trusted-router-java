@@ -1,0 +1,133 @@
+package com.trustedrouter.internal.batches;
+
+import com.trustedrouter.batches.SealedJobFileException;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Arrays;
+
+/**
+ * Reads, writes and changes the job file at its place. Threads of this process take turns between reading a
+ * job file again and replacing it. Nothing locks the file against another process.
+ */
+final class JobFiles {
+    private static final int MAX_WRITES = 10;
+    private static final Object[] TURNS = new Object[64];
+
+    static {
+        Arrays.setAll(TURNS, at -> new Object());
+    }
+
+    /** What a job file is to say after what it says now, or null to leave it as it is. */
+    interface Change {
+        JobFile after(JobFile current) throws IOException;
+    }
+
+    /** The file before and after a change. */
+    record Changed(JobFile before, JobFile after) {}
+
+    private final Disk disk;
+
+    JobFiles(Disk disk) {
+        this.disk = disk;
+    }
+
+    static SealedJobFileException missing(String given) {
+        return new SealedJobFileException("no job file at " + Path.of(given).getFileName(), "job_file_missing", given);
+    }
+
+    static SealedJobFileException unfit(String given) {
+        return new SealedJobFileException("the job file must be a readable regular file that stays in place",
+                "job_file_invalid", given);
+    }
+
+    /**
+     * For an empty file at one of the two names. A create that ended early can leave one (see {@link
+     * Disk#giveName}), and then its batch had not been sent. A copy that broke off, or a full disk, can leave
+     * one of a job that exists. The file does not say which, so the caller is told both.
+     */
+    static SealedJobFileException empty(Path empty, JobPlace place) {
+        Path file = place.file().getFileName();
+        Path body = place.body().getFileName();
+        return new SealedJobFileException(empty.getFileName() + " is empty, and nothing in it says why. If a new batch was "
+                + "being made at this name when its process ended, and nothing else has touched the file, nothing of that "
+                + "batch was sent, and " + file + " and " + body + " can both go. If the file may ever have held a job (a "
+                + "copy that broke off, a disk that was full, a name used before), keep both files and look for a copy "
+                + "first.", "job_file_empty", place.given());
+    }
+
+    /** Writes a job file that must not exist yet. Its folder is not synced yet. */
+    void writeNew(JobPlace place, byte[] data) throws IOException {
+        NewFile created = new NewFile(disk, place.file(), place.given());
+        try {
+            created.write(data);
+            created.publish();
+        } finally {
+            created.discard();
+        }
+    }
+
+    /** The job file at its place. */
+    JobFile read(JobPlace place) throws IOException {
+        return read(place, null);
+    }
+
+    /** The job file at its place, which must still hold this batch. */
+    JobFile read(JobPlace place, String batchId) throws IOException {
+        String given = place.given();
+        Disk.Read read = disk.read(place.file(), JobFile.MAX_BYTES);
+        if (read.kind == Disk.Kind.MISSING) { throw missing(given); }
+        if (read.kind == Disk.Kind.TOO_LARGE) {
+            throw new SealedJobFileException("the job file is too large", "job_file_invalid", given);
+        }
+        if (read.kind != Disk.Kind.READ) { throw unfit(given); }
+        // A job that was open already had its file, so for that one an empty file is no job file any more.
+        if (read.data.length == 0 && batchId == null) { throw empty(place.file(), place); }
+        JobFile job;
+        try {
+            job = JobFile.decode(read.data);
+        } catch (SealedJobFileException broken) {
+            throw new SealedJobFileException(broken.getMessage(), broken.getReason(), given);
+        }
+        if (batchId != null && !job.view.batchId.equals(batchId)) {
+            throw new SealedJobFileException(place.file().getFileName() + " now holds another batch", "job_file_changed", given);
+        }
+        if (job.body != null && !job.body.equals(JobPlace.bodyName(place.file()))) {
+            throw new SealedJobFileException("the stored body must have this job file's companion name", "job_file_invalid",
+                    given);
+        }
+        return job;
+    }
+
+    /**
+     * Changes a job file, which must still hold the same batch.
+     *
+     * <p>Writing a file takes time, and another program may save something meanwhile. So the file is read
+     * again, whole, once the new one is written, and {@code change} is asked again. The new file takes the
+     * name only if it is still what {@code change} gives, and nothing in this process comes between that
+     * reading and the new name.
+     */
+    Changed update(JobPlace place, String batchId, Change change) throws IOException {
+        byte[] data = null;
+        NewFile file = null;
+        try {
+            for (int left = MAX_WRITES; left > 0; left--) {
+                synchronized (TURNS[Math.floorMod(place.file().hashCode(), TURNS.length)]) {
+                    JobFile before = read(place, batchId);
+                    JobFile after = change.after(before);
+                    if (after == null) { return new Changed(before, before); }
+                    if (data != null && Arrays.equals(data, after.encode())) {
+                        file.replace();
+                        return new Changed(before, after);
+                    }
+                    data = after.checkedBytes();
+                }
+                if (file != null) { file.discard(); }
+                file = new NewFile(disk, place.file(), place.given());
+                file.write(data);
+            }
+        } finally {
+            if (file != null) { file.discard(); }
+        }
+        throw new SealedJobFileException("the job file keeps changing while it is written", "job_file_changed", place.given());
+    }
+}

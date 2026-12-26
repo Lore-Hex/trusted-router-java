@@ -1,0 +1,334 @@
+package com.trustedrouter.internal.batches;
+
+import static com.trustedrouter.internal.batches.Refusals.refused;
+import static com.trustedrouter.internal.batches.Vectors.utf8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import com.trustedrouter.batches.SealedJobFileException;
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** The files of a sealed batch on the disk: what is written, what is read, and what is never replaced. */
+class DiskTest {
+    private static final boolean WINDOWS = Disk.SYSTEM.isWindows();
+    @TempDir
+    Path given;
+    private Path folder;
+    private Path file;
+
+    @BeforeEach
+    void resolve() throws IOException {
+        folder = given.toRealPath();
+        file = folder.resolve("orders.sealed.json");
+    }
+
+    private List<String> names() throws IOException {
+        try (Stream<Path> all = Files.list(folder)) {
+            return all.map(path -> path.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    private static void isForItsOwnerOnly(Path file) throws IOException {
+        if (WINDOWS) { return; }
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS)))
+                .isEqualTo("rw-------");
+    }
+
+    private static void write(Disk disk, Path file, String text) throws IOException {
+        new JobFiles(disk).writeNew(JobPlace.of(file), utf8(text));
+    }
+
+    private static void linkTo(Path link, Path target) throws IOException {
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (FileSystemException denied) {
+            // Windows gives this right to few.
+            assumeTrue(!WINDOWS, "this account cannot make symbolic links");
+            throw denied;
+        }
+    }
+
+    @Test
+    void aNewFileIsForItsOwnerOnlyAndNeverReplacesAnother() throws Exception {
+        write(Disk.SYSTEM, file, "first");
+        isForItsOwnerOnly(file);
+        SealedJobFileException error = (SealedJobFileException) refused("job_file_exists",
+                () -> write(Disk.SYSTEM, file, "second"));
+        assertThat(error.getPath()).isEqualTo(file.toString());
+        assertThat(file).hasContent("first");
+        assertThat(names()).containsExactly("orders.sealed.json");
+    }
+
+    @Test
+    void aLinkToNothingAtTheNameIsSomethingThatIsThere() throws Exception {
+        linkTo(file, folder.resolve("elsewhere"));
+        refused("job_file_exists", () -> write(Disk.SYSTEM, file, "first"));
+        assertThat(names()).containsExactly("orders.sealed.json");
+    }
+
+    /** A file system without hard links. */
+    private static class NoLinks extends Disk {
+        @Override
+        void link(Path name, Path existing) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    @Test
+    void withoutHardLinksTheNameIsTakenFirstAndNothingIsReplaced() throws Exception {
+        write(new NoLinks(), file, "first");
+        isForItsOwnerOnly(file);
+        refused("job_file_exists", () -> write(new NoLinks(), file, "second"));
+        assertThat(file).hasContent("first");
+        assertThat(names()).containsExactly("orders.sealed.json");
+    }
+
+    @Test
+    void aFileThatCannotBePutInPlaceLeavesNothing() throws Exception {
+        Disk failing = new NoLinks() {
+            @Override
+            void move(Path from, Path to) throws IOException {
+                throw new FileSystemException("not here");
+            }
+        };
+        assertThatThrownBy(() -> write(failing, file, "first")).isInstanceOf(FileSystemException.class);
+        assertThat(names()).isEmpty();
+    }
+
+    @Test
+    void aFileThatCannotBeSyncedLeavesNothing() throws Exception {
+        Disk failing = new Disk() {
+            @Override
+            void sync(FileChannel channel) throws IOException {
+                throw new IOException("No space left on device");
+            }
+        };
+        assertThatThrownBy(() -> write(failing, file, "first")).isInstanceOf(IOException.class);
+        assertThat(names()).isEmpty();
+    }
+
+    @Test
+    void aNewFileHasOnlyAPrivateNameUntilItIsWholeAndSynced() throws Exception {
+        List<String> steps = new ArrayList<>();
+        Disk seen = new Disk() {
+            @Override
+            void sync(FileChannel channel) throws IOException {
+                steps.add("sync " + channel.size());
+                super.sync(channel);
+            }
+
+            @Override
+            void giveName(Path temporary, Path name) throws IOException {
+                steps.add("name");
+                super.giveName(temporary, name);
+            }
+        };
+        NewFile created = new NewFile(seen, file, "shown");
+        assertThat(names()).hasSize(1);
+        isForItsOwnerOnly(folder.resolve(names().get(0)));
+        created.write(utf8("whole"));
+        assertThat(names()).hasSize(1).allMatch(name -> name.matches("\\.orders\\.sealed\\.json\\.[0-9a-f]{16}\\.tmp"));
+        created.publish();
+        assertThat(steps).containsExactly("sync 5", "name");
+        assertThat(names()).containsExactly("orders.sealed.json");
+        NewFile dropped = new NewFile(Disk.SYSTEM, folder.resolve("other"), "shown");
+        dropped.write(utf8("part"));
+        dropped.discard();
+        dropped.discard();
+        assertThat(names()).containsExactly("orders.sealed.json");
+    }
+
+    @Test
+    void anInterruptedThreadWritesAndReadsWholeFilesAndStaysInterrupted() throws Exception {
+        List<Boolean> interrupted = new ArrayList<>();
+        Disk again = new Disk() {
+            @Override
+            void sync(FileChannel channel) throws IOException {
+                interrupted.add(Thread.currentThread().isInterrupted());
+                // The first time the interrupt comes while the file is written.
+                if (interrupted.size() == 1) { Thread.currentThread().interrupt(); }
+                super.sync(channel);
+            }
+        };
+        Thread.currentThread().interrupt();
+        write(again, file, "whole");
+        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        Disk.Read read = Disk.SYSTEM.read(file, 100);
+        assertThat(Disk.SYSTEM.syncFolder(file)).isNull();
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(interrupted).containsExactly(false, false);
+        assertThat(read.data).isEqualTo(utf8("whole"));
+        assertThat(names()).containsExactly("orders.sealed.json");
+        assertThat(Disk.SYSTEM.read(file, 100).kind).isEqualTo(Disk.Kind.READ);
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    }
+
+    @Test
+    void aFolderIsSyncedWhereTheSystemCanAndAnyOtherFailureIsHandedOn() {
+        List<Path> synced = new ArrayList<>();
+        record Row(IOException failure, boolean isHandedOn) {}
+        for (Row row : List.of(new Row(null, false), new Row(new IOException("Invalid argument"), false),
+                new Row(new IOException("Operation not supported"), false),
+                new Row(new FileSystemException("/a: b", null, "Is a directory"), false),
+                new Row(new IOException("Input/output error"), true), new Row(new IOException(), true),
+                new Row(new FileSystemException("/a", null, "No space left on device"), true),
+                new Row(new AccessDeniedException("/x: Invalid argument"), true),
+                new Row(new NoSuchFileException("/x: Is a directory"), true))) {
+            Disk disk = new Disk() {
+                @Override
+                boolean isWindows() {
+                    return false;
+                }
+
+                @Override
+                void syncFolder(FileChannel channel) throws IOException {
+                    synced.add(file);
+                    if (row.failure() != null) { throw row.failure(); }
+                    super.syncFolder(channel);
+                }
+            };
+            if (WINDOWS) { continue; }
+            assertThat(disk.syncFolder(file)).isSameAs(row.isHandedOn() ? row.failure() : null);
+        }
+        assertThat(synced).hasSize(WINDOWS ? 0 : 9);
+        assertThat(new Disk() {
+            @Override
+            boolean isWindows() {
+                return true;
+            }
+
+            @Override
+            void syncFolder(FileChannel channel) {
+                throw new AssertionError("Windows opens no folder");
+            }
+        }.syncFolder(file)).isNull();
+        if (!WINDOWS) {
+            assertThat(Disk.SYSTEM.syncFolder(folder.resolve("none/orders"))).isInstanceOf(NoSuchFileException.class);
+        }
+    }
+
+    @Test
+    void onlyARegularFileThatStaysInPlaceIsRead() throws Exception {
+        assertThat(Disk.SYSTEM.read(file, 100).kind).isEqualTo(Disk.Kind.MISSING);
+        Files.write(file, utf8("12345"));
+        assertThat(Disk.SYSTEM.read(file, 5).data).isEqualTo(utf8("12345"));
+        assertThat(Disk.SYSTEM.read(file, 4).kind).isEqualTo(Disk.Kind.TOO_LARGE);
+        assertThat(Disk.SYSTEM.read(Files.createDirectory(folder.resolve("folder")), 100).kind).isEqualTo(Disk.Kind.UNFIT);
+        if (!WINDOWS) {
+            Path pipe = folder.resolve("pipe");
+            assertThat(new ProcessBuilder("mkfifo", pipe.toString()).start().waitFor()).isZero();
+            assertThat(Disk.SYSTEM.read(pipe, 100).kind).isEqualTo(Disk.Kind.UNFIT);
+        }
+        linkTo(folder.resolve("link"), file);
+        assertThat(Disk.SYSTEM.read(folder.resolve("link"), 100).kind).isEqualTo(Disk.Kind.UNFIT);
+        refused("job_file_invalid", "regular file", "",
+                () -> new JobFiles(Disk.SYSTEM).read(JobPlace.of(folder.resolve("link"))));
+    }
+
+    /** Runs something once, just before the file is opened. */
+    private static Disk before(Step step) {
+        return new Disk() {
+            private boolean done;
+
+            @Override
+            byte[] content(Path name, int size) throws IOException {
+                if (!done) { step.run(); }
+                done = true;
+                return super.content(name, size);
+            }
+        };
+    }
+
+    private interface Step {
+        void run() throws IOException;
+    }
+
+    @Test
+    void aFileThatChangesWhileItIsReadGivesNothing() throws Exception {
+        Files.write(file, utf8("12345"));
+        Path other = Files.write(folder.resolve("other"), utf8("67890"));
+        Disk swapped = before(() -> Disk.SYSTEM.move(other, file));
+        assertThat(swapped.read(file, 100).kind).isEqualTo(Disk.Kind.UNFIT);
+        assertThat(swapped.read(file, 100).data).isEqualTo(utf8("67890"));
+        Disk longer = before(() -> Files.write(file, utf8("123456")));
+        assertThat(longer.read(file, 100).kind).isEqualTo(Disk.Kind.UNFIT);
+        Disk shorter = before(() -> Files.write(file, utf8("1")));
+        assertThat(shorter.read(file, 100).kind).isEqualTo(Disk.Kind.UNFIT);
+        Disk gone = before(() -> Files.delete(file));
+        assertThat(gone.read(file, 100).kind).isEqualTo(Disk.Kind.MISSING);
+    }
+
+    @Test
+    void cleanupRemovesTheCheckedFileAndOnlyThatOne() throws Exception {
+        Files.write(file, utf8("checked"));
+        assertThat(Disk.SYSTEM.removeChecked(file, Disk.SYSTEM.look(file))).isNull();
+        assertThat(names()).isEmpty();
+
+        Files.write(file, utf8("checked"));
+        Disk.Info checked = Disk.SYSTEM.look(file);
+        Files.write(file, utf8("changed since"));
+        Disk still = new Disk() {
+            @Override
+            void move(Path from, Path to) {
+                throw new AssertionError("a file that has changed is not moved");
+            }
+        };
+        assertThat(still.removeChecked(file, checked)).isNull();
+        assertThat(file).hasContent("changed since");
+    }
+
+    /** Another file takes the name just before the move. */
+    private Disk arriving(Step arrives, Step after) {
+        return new Disk() {
+            @Override
+            void move(Path from, Path to) throws IOException {
+                Files.delete(file);
+                arrives.run();
+                super.move(from, to);
+                after.run();
+            }
+        };
+    }
+
+    @Test
+    void whatArrivesDuringCleanupIsPutBack() throws Exception {
+        Files.write(file, utf8("checked"));
+        Disk.Info checked = Disk.SYSTEM.look(file);
+        assertThat(arriving(() -> Files.write(file, utf8("arrived")), () -> { }).removeChecked(file, checked)).isNull();
+        assertThat(file).hasContent("arrived");
+        assertThat(names()).containsExactly("orders.sealed.json");
+
+        // Where it cannot be put back, it stays under its private name, which the caller is told.
+        Disk.Info again = Disk.SYSTEM.look(file);
+        Path kept = arriving(() -> Files.write(file, utf8("arrived now")), () -> Files.write(file, utf8("later")))
+                .removeChecked(file, again);
+        assertThat(kept).hasContent("arrived now");
+        assertThat(kept.getFileName().toString()).startsWith(".orders.sealed.json.");
+        assertThat(file).hasContent("later");
+    }
+
+    @Test
+    void aLinkThatArrivesDuringCleanupIsPutBackAsALink() throws Exception {
+        linkTo(folder.resolve("link"), folder.resolve("elsewhere"));
+        Files.write(file, utf8("checked"));
+        Disk.Info checked = Disk.SYSTEM.look(file);
+        assertThat(arriving(() -> Disk.SYSTEM.move(folder.resolve("link"), file), () -> { }).removeChecked(file, checked)).isNull();
+        assertThat(Files.readSymbolicLink(file)).isEqualTo(folder.resolve("elsewhere"));
+        assertThat(names()).containsExactly("orders.sealed.json");
+    }
+}

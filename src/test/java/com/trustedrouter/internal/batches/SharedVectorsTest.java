@@ -63,13 +63,13 @@ class SharedVectorsTest {
         RUNNERS.put("answers.json partial_read.expect.opened", SharedVectorsTest::partialOpened);
         RUNNERS.put("answers.json partial_read.expect.reported", SharedVectorsTest::partialReported);
         RUNNERS.put("spelling.json objects", SharedVectorsTest::oneSpelling);
+        RUNNERS.put("job-file.json cases", SharedVectorsTest::jobFile);
         RUNNERS.put("primitives/hpke-rfc9180.json vectors", SharedVectorsTest::rfc9180);
     }
 
     /** Files and sets that no runner has, each with its reason. */
     private static final Map<String, String> NOT_RUN = Map.of(
             "README.md", "the vectors' documentation",
-            "job-file.json", "not yet: job files",
             "sealing-document.json", "not yet: the checks of the sealing key",
             "tool.json", "not yet: finished job files",
             "gateway/pool-job.json", "not yet: a whole Pool job",
@@ -84,7 +84,8 @@ class SharedVectorsTest {
             "receipt-refusal-detail.json", Set.of("set", "about", "cases", "detail_plaintexts",
                     "answers_as_received", "replies_as_received"),
             "answers.json", Set.of("set", "about", "cases", "run_names", "reads_as_received", "partial_read"),
-            "spelling.json", Set.of("set", "about", "objects"));
+            "spelling.json", Set.of("set", "about", "objects"),
+            "job-file.json", Set.of("set", "about", "cases"));
     /** Objects of spelling.json that only the gateway reads or writes. */
     private static final Set<String> STORAGE_ONLY =
             Set.of("stored receipt", "manifest, v 2", "stored answer", "deletion marker");
@@ -667,6 +668,46 @@ class SharedVectorsTest {
             refused("too_large", () -> schema.read(tooLarge));
             refused("not_json", () -> schema.read(Arrays.copyOf(tooLarge, limit)));
         }
+    }
+
+    // --- job files ------------------------------------------------------------------------------------------------------
+
+    /** The reason that this library gives for each rule of the vectors. */
+    private static final Map<String, String> JOB_FILE_REASONS = Map.ofEntries(
+            Map.entry("json", "job_file_invalid"), Map.entry("members", "job_file_invalid"),
+            Map.entry("forms", "job_file_invalid"), Map.entry("state", "job_file_invalid"),
+            Map.entry("receipt", "job_file_invalid"), Map.entry("refusal", "job_file_invalid"),
+            Map.entry("custom_ids", "job_file_invalid"), Map.entry("seed", "job_file_seed_mismatch"),
+            Map.entry("version", "job_file_version"), Map.entry("batch_id", "job_file_mismatch"),
+            Map.entry("header_fields", "job_file_mismatch"), Map.entry("result_key", "job_file_mismatch"),
+            Map.entry("epoch", "job_file_mismatch"), Map.entry("replaces", "job_file_mismatch"));
+
+    private static void jobFile(Case entry) throws Exception {
+        String text = entry.text("job_file_json");
+        JsonObject expect = entry.object("expect");
+        if (text.contains("\"result_key\":{\"suite\":\"xwing") && text.contains("\"private_seed\"")) {
+            // The seed's key pair needs ML-KEM-768, so even a wrong one is not noticed here.
+            refusedAsXwing(() -> JobFile.decode(utf8(text)));
+            return;
+        }
+        if (!expect.get("accepted").getAsBoolean()) {
+            String reason = JOB_FILE_REASONS.get(expect.get("rule").getAsString());
+            assertThat(reason).isNotNull();
+            refused(reason, () -> JobFile.decode(utf8(text)));
+            return;
+        }
+        JobFile job = JobFile.decode(utf8(text));
+        assertThat(string(job.encode())).isEqualTo(
+                expect.get("written_as_read").getAsBoolean() ? text : expect.get("writer_json").getAsString());
+        assertThat(job.checkedBytes()).isEqualTo(job.encode());
+        if (!entry.value().has("answer") || job.resultKey.suite != Suite.X25519) { return; }
+        assertThat(job.resultKey.seed == null).isEqualTo(job.resultKey.external != null);
+        Opener opener = job.resultKey.seed == null
+                ? Vectors.openerWith(hex(entry.object("result_key").get("private_hex").getAsString()))
+                : Opener.withSeed(job.resultKey.suite, job.resultKey.seed);
+        ReturnedAnswer answer = ReturnedAnswer.of(parse(entry.object("answer").get("returned_json").getAsString()));
+        assertThat(string(FinishedJob.open(answer, job.view, opener)))
+                .isEqualTo(entry.object("answer").get("plaintext").getAsString());
     }
 
     // --- RFC 9180 ----------------------------------------------------------------------------------------------------

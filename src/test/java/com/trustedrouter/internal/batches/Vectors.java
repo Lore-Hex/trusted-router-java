@@ -198,6 +198,17 @@ final class Vectors {
         return Opener.withSeed(Suite.X25519, hex(resultKey.get("seed_hex").getAsString()));
     }
 
+    /** Opens with a private half as it is, as a caller does whose result key is kept elsewhere. */
+    static Opener openerWith(byte[] privateHalf) {
+        return (enc, info, ciphertext) -> {
+            try {
+                return Hpke.open(Hpke.decapsulate(Hpke.KeyPair.ofPrivate(privateHalf), enc), info, new byte[0], ciphertext);
+            } catch (GeneralSecurityException unopened) {
+                throw new SealedFormatException("hpke_open", "", null);
+            }
+        };
+    }
+
     /**
      * What the gateway makes of a sealed create: each request, or null for one that does not open. Request
      * i is the i-th message of one HPKE context.

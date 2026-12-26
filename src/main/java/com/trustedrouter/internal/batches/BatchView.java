@@ -19,14 +19,19 @@ final class BatchView {
 
     BatchView(byte[] header, byte[] enc, String epoch, byte[] signingKey) throws SealedFormatException {
         this.parsed = Header.parse(header);
-        if (enc.length != parsed.suite.encLength) { throw Values.invalid("enc does not have its suite's length"); }
+        this.batchId = idOf(parsed, header, enc);
         if (signingKey.length != 32) { throw Values.invalid("the result-signing key is 32 bytes"); }
         this.header = header.clone();
         this.enc = enc.clone();
         this.epoch = Values.hex(epoch, "epoch", 32);
         this.signingKey = signingKey.clone();
-        this.batchId = Canonical.batchId(header, enc, parsed.pool != null);
         this.headerHash = Bytes.hex(Bytes.sha256(header));
+    }
+
+    /** The batch id of a header, given with its fields, and an encapsulation. */
+    static String idOf(Header parsed, byte[] header, byte[] enc) throws SealedFormatException {
+        if (enc.length != parsed.suite.encLength) { throw Values.invalid("enc does not have its suite's length"); }
+        return Canonical.batchId(header, enc, parsed.pool != null);
     }
 
     /** Whether the epoch signed these bytes. */
