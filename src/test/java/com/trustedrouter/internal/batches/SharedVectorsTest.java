@@ -19,6 +19,8 @@ import com.trustedrouter.batches.SealedCryptoUnavailableException;
 import com.trustedrouter.batches.SealedFormatException;
 import com.trustedrouter.internal.batches.Vectors.Case;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.DynamicContainer;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * The shared vectors of sealed batches, run by this library. {@link #RUNNERS} has every set of cases, and
@@ -65,14 +68,23 @@ class SharedVectorsTest {
         RUNNERS.put("spelling.json objects", SharedVectorsTest::oneSpelling);
         RUNNERS.put("job-file.json cases", SharedVectorsTest::jobFile);
         RUNNERS.put("primitives/hpke-rfc9180.json vectors", SharedVectorsTest::rfc9180);
+        RUNNERS.put("tool.json results.cases", entry -> VectorJobs.results(entry, newFolder()));
+        RUNNERS.put("tool.json verify.cases", entry -> VectorJobs.verify(entry, newFolder()));
+        RUNNERS.put("gateway/pool-job.json cases", entry -> VectorJobs.poolJob(entry, newFolder()));
+    }
+
+    @TempDir
+    static Path folder;
+
+    private static Path newFolder() throws IOException {
+        return Files.createTempDirectory(folder, "job");
     }
 
     /** Files and sets that no runner has, each with its reason. */
     private static final Map<String, String> NOT_RUN = Map.of(
             "README.md", "the vectors' documentation",
             "sealing-document.json", "not yet: the checks of the sealing key",
-            "tool.json", "not yet: finished job files",
-            "gateway/pool-job.json", "not yet: a whole Pool job",
+            "tool.json create_dry_run", "not yet: the files that a create writes",
             "deletion-marker.json", "a stored object that only the gateway reads",
             "primitives/hpke-pq.json", "ML-KEM-768 and X-Wing, which this library does not carry",
             "primitives/mlkem768-accumulated.json", "ML-KEM-768, which this library does not carry");
@@ -85,7 +97,9 @@ class SharedVectorsTest {
                     "answers_as_received", "replies_as_received"),
             "answers.json", Set.of("set", "about", "cases", "run_names", "reads_as_received", "partial_read"),
             "spelling.json", Set.of("set", "about", "objects"),
-            "job-file.json", Set.of("set", "about", "cases"));
+            "job-file.json", Set.of("set", "about", "cases"),
+            "tool.json", Set.of("set", "about", "create_dry_run", "results", "verify"),
+            "gateway/pool-job.json", Set.of("set", "about", "cases"));
     /** Objects of spelling.json that only the gateway reads or writes. */
     private static final Set<String> STORAGE_ONLY =
             Set.of("stored receipt", "manifest, v 2", "stored answer", "deletion marker");
@@ -123,7 +137,9 @@ class SharedVectorsTest {
             if (MEMBERS.containsKey(name)) {
                 assertThat(file.keySet()).as(name).containsExactlyInAnyOrderElementsOf(MEMBERS.get(name));
             }
-            for (String path : Vectors.sets(file, "")) { found.add(name + " " + path); }
+            for (String path : Vectors.sets(file, "")) {
+                if (!known.remove(name + " " + path)) { found.add(name + " " + path); }
+            }
             known.add(name);
         }
         assertThat(known).containsExactlyInAnyOrderElementsOf(Vectors.files());

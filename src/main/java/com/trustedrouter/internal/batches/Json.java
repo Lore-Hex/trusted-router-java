@@ -1,6 +1,7 @@
 package com.trustedrouter.internal.batches;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 
@@ -14,6 +15,16 @@ final class Json {
     /** A member of an object, or null when there is no such object or member. */
     static JsonElement member(JsonElement document, String name) {
         return document instanceof JsonObject object ? object.get(name) : null;
+    }
+
+    /** The object that a value is, or null for anything else. */
+    static JsonObject object(JsonElement value) {
+        return value instanceof JsonObject object ? object : null;
+    }
+
+    /** The value, or null when there is none or it is JSON's {@code null}. */
+    static JsonElement present(JsonElement value) {
+        return value instanceof JsonNull ? null : value;
     }
 
     /** The text of a JSON string, or null for anything else. */

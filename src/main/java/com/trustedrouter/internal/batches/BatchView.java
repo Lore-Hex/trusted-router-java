@@ -2,6 +2,7 @@ package com.trustedrouter.internal.batches;
 
 import com.trustedrouter.batches.SealedFormatException;
 import java.io.IOException;
+import java.util.Arrays;
 
 /**
  * One batch as the client holds it: what its job file says of the header, the encapsulation, the epoch
@@ -32,6 +33,10 @@ final class BatchView {
     static String idOf(Header parsed, byte[] header, byte[] enc) throws SealedFormatException {
         if (enc.length != parsed.suite.encLength) { throw Values.invalid("enc does not have its suite's length"); }
         return Canonical.batchId(header, enc, parsed.pool != null);
+    }
+
+    boolean isSameEpoch(BatchView other) {
+        return epoch.equals(other.epoch) && Arrays.equals(signingKey, other.signingKey);
     }
 
     /** Whether the epoch signed these bytes. */

@@ -1,0 +1,884 @@
+package com.trustedrouter.internal.batches;
+
+import static com.trustedrouter.internal.batches.Refusals.refused;
+import static com.trustedrouter.internal.batches.StandInGateway.always;
+import static com.trustedrouter.internal.batches.StandInGateway.error;
+import static com.trustedrouter.internal.batches.StandInGateway.finished;
+import static com.trustedrouter.internal.batches.StandInGateway.lost;
+import static com.trustedrouter.internal.batches.StandInGateway.refuse;
+import static com.trustedrouter.internal.batches.StandInGateway.reply;
+import static com.trustedrouter.internal.batches.StandInGateway.running;
+import static com.trustedrouter.internal.batches.Vectors.utf8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.trustedrouter.batches.Batches.ExternalResultKey;
+import com.trustedrouter.batches.ReplacedBatch;
+import com.trustedrouter.batches.SealedBatchException;
+import com.trustedrouter.batches.SealedBatchJob;
+import com.trustedrouter.batches.SealedBatchReadException;
+import com.trustedrouter.batches.SealedBatchReadException.Outcome;
+import com.trustedrouter.batches.SealedBatchResult;
+import com.trustedrouter.batches.SealedBatchResults;
+import com.trustedrouter.batches.SealedBatchState;
+import com.trustedrouter.batches.SealedBatchStatus;
+import com.trustedrouter.batches.SealedBatchSummary;
+import com.trustedrouter.batches.SealedCheckException;
+import com.trustedrouter.batches.SealedCryptoUnavailableException;
+import com.trustedrouter.batches.SealedFormatException;
+import com.trustedrouter.batches.SealedJobFileException;
+import com.trustedrouter.errors.InternalException;
+import com.trustedrouter.internal.SingleSender.Reply;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Iterator;
+import java.util.List;
+import java.util.NoSuchElementException;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/**
+ * What a client reads of a sealed batch: its state, its signed summary, its answers, and the batch that it
+ * replaces, against a stand-in gateway.
+ */
+class JobReadsTest {
+    @TempDir
+    Path folder;
+    private World world;
+    private StandInGateway gateway;
+    private final Holder.Signer other = new Holder.Signer();
+
+    @BeforeEach
+    void begin() throws IOException {
+        world = new World(folder);
+        gateway = world.gateway;
+    }
+
+    private static SealedBatchReadException readError(String reason, Outcome outcome, String text, ThrowingCallable call) {
+        SealedBatchReadException error = (SealedBatchReadException) refused(reason, text, "", call);
+        assertThat(error.getOutcome()).isEqualTo(outcome);
+        return error;
+    }
+
+    private static void check(int number, String reason, ThrowingCallable call) {
+        SealedBatchException error = refused(reason, call);
+        assertThat(error).isInstanceOf(SealedCheckException.class);
+        assertThat(((SealedCheckException) error).getCheck()).isEqualTo(number);
+    }
+
+    private static List<SealedBatchResult> all(SealedBatchResults results) throws IOException {
+        List<SealedBatchResult> taken = new ArrayList<>();
+        for (SealedBatchResult one = results.read(); one != null; one = results.read()) { taken.add(one); }
+        return taken;
+    }
+
+    private void answersWith(JsonObject document) {
+        gateway.readAnswers.add(always(reply(200, document)));
+    }
+
+    // --- refresh ------------------------------------------------------------------------------------------------------
+
+    @Test
+    void whileAJobRunsItsReceiptIsCheckedAndTheRestIsTheGatewaysWord() throws Exception {
+        World.Given given = world.accepted();
+        SealedBatchStatus status = given.job().refresh();
+        assertThat(status.getId()).isEqualTo(given.batch().view.batchId);
+        assertThat(status.getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(status.getStatus()).isEqualTo("in_progress");
+        assertThat(status.isEnded()).isFalse();
+        assertThat(status.getRequestCounts()).hasToString("{\"total\":3,\"completed\":0,\"failed\":0}");
+        assertThat(status.getSummary()).isNull();
+        assertThat(status.isReceiptVerified()).isTrue();
+        assertThat(status.getReplaced()).isNull();
+        assertThat(status.getRetryAfterSeconds()).isNull();
+        assertThat(gateway.asked).containsExactly("GET /api/beta/batches/" + given.batch().view.batchId);
+    }
+
+    @Test
+    void theServersHintForTheNextReadIsHandedOn() throws Exception {
+        World.Given given = world.accepted();
+        gateway.readAnswers.add(always(reply(200, running(given.batch()), 9)));
+        assertThat(given.job().refresh().getRetryAfterSeconds()).isEqualTo(9.0);
+    }
+
+    @Test
+    void aFinishedJobsStatusIsTheOneOfItsSignedSummary() throws Exception {
+        World.Given given = world.accepted();
+        JsonObject read = finished(given.batch(), gateway.summaryOf(given.batch(), given.batch().by,
+                summary -> summary.addProperty("status", "expired")), new JsonArray());
+        read.addProperty("status", "x");
+        answersWith(read);
+        SealedBatchStatus status = given.job().refresh();
+        assertThat(status.getStatus()).isEqualTo("expired");
+        assertThat(status.isEnded()).isTrue();
+        assertThat(status.isReceiptVerified()).isFalse();
+        SealedBatchSummary summary = status.getSummary();
+        assertThat(summary).hasToString("SealedBatchSummary{status=expired, count=3, completed=3, failed=0, "
+                + "createdAt=1801100000, finalizedAt=1801100600, endedAt=1801100600, usage=" + summary.getUsage() + "}");
+        assertThat(List.of(summary.getUsage().getPromptTokens(), summary.getUsage().getCompletionTokens(),
+                summary.getUsage().getCostMicrodollars())).containsExactly(10L, 20L, 30L);
+        assertThat(summary.getUsage().isByok()).isFalse();
+    }
+
+    @Test
+    void aReadSettlesACreateWhoseOutcomeWasNotKnown() throws Exception {
+        for (boolean ended : new boolean[] {false, true}) {
+            World.Given given = world.sealed(ended + ".json", World.ORDERS, null, null, null);
+            given.batch().ended = ended;
+            assertThat(given.job().getState()).isEqualTo(SealedBatchState.SEALED);
+            assertThat(world.body(ended + ".json")).exists();
+            assertThat(given.job().refresh().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+            JsonObject stored = world.stored(ended + ".json");
+            assertThat(stored.get("state").getAsString()).isEqualTo("accepted");
+            assertThat(stored.has("receipt")).isEqualTo(!ended);
+            assertThat(world.body(ended + ".json")).doesNotExist();
+        }
+    }
+
+    @Test
+    void aReceiptThatIsVerifiedLaterIsAddedAndThenStays() throws Exception {
+        World.Given given = world.accepted(world.sealed(), false);
+        assertThat(world.stored().has("receipt")).isFalse();
+        assertThat(given.job().refresh().isReceiptVerified()).isTrue();
+        String receipt = world.stored().get("receipt").getAsString();
+        assertThat(receipt).isEqualTo(StandInGateway.seal(given.batch()).get("receipt").getAsString());
+        Disk.Info file = Disk.SYSTEM.look(world.file());
+        given.job().refresh();
+        assertThat(file.isSameFile(Disk.SYSTEM.look(world.file()))).isTrue(); // the same file, not one like it
+    }
+
+    /** Another program saves this over the job file while the client writes its own. */
+    private void meanwhile(byte[] saved, boolean withoutBody) {
+        world.time.disk = new Disk() {
+            private boolean done;
+
+            @Override
+            void write(Path file, byte[] data) throws IOException {
+                super.write(file, data);
+                if (done) { return; }
+                done = true;
+                Files.write(world.file(), saved);
+                if (withoutBody) { Files.delete(world.body()); }
+            }
+        };
+    }
+
+    @Test
+    void aReceiptThatAnotherProgramSavesMeanwhileStays() throws Exception {
+        World.Given given = world.sealed();
+        given.batch().ended = true; // so this read gives no receipt
+        JobFile job = JobFile.decode(Files.readAllBytes(world.file()));
+        byte[] saved = job.accepted(StandInGateway.seal(given.batch()).get("receipt").getAsString()).encode();
+        meanwhile(saved, true);
+        SealedBatchJob opened = world.batches().open(world.file());
+        assertThat(opened.refresh().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(Files.readAllBytes(world.file())).isEqualTo(saved);
+    }
+
+    @Test
+    void aReceiptIsAddedToAnAcceptanceWithoutOneThatAnotherProgramSavesMeanwhile() throws Exception {
+        World.Given given = world.sealed();
+        meanwhile(JobFile.decode(Files.readAllBytes(world.file())).accepted(null).encode(), false);
+        assertThat(world.batches().open(world.file()).refresh().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(world.stored().get("receipt")).isEqualTo(StandInGateway.seal(given.batch()).get("receipt"));
+    }
+
+    @Test
+    void aReceiptThatDoesNotVerifyLeavesTheJobAsItWas() throws Exception {
+        World.Given given = world.sealed();
+        JsonObject read = running(given.batch());
+        read.add("seal", StandInGateway.seal(given.batch(), other));
+        answersWith(read);
+        SealedBatchStatus status = given.job().refresh();
+        assertThat(status.getState()).isEqualTo(SealedBatchState.SEALED);
+        assertThat(status.isReceiptVerified()).isFalse();
+        assertThat(status.getStatus()).isEqualTo("in_progress");
+        assertThat(world.stored().get("state").getAsString()).isEqualTo("sealed");
+        assertThat(world.body()).exists();
+    }
+
+    @Test
+    void aSummaryThatFailsItsCheckIsRefusedAndAnAnswerBesideItIsStillEvidence() throws Exception {
+        World.Given given = world.sealed();
+        JsonObject summary = gateway.summaryOf(given.batch(), other, Holder.AS_IT_IS);
+        answersWith(finished(given.batch(), summary, new JsonArray()));
+        check(1, "summary_signature", () -> given.job().refresh());
+        assertThat(given.job().getState()).isEqualTo(SealedBatchState.SEALED);
+        JsonArray one = new JsonArray();
+        one.add(gateway.answerOf(given.batch(), 2));
+        answersWith(finished(given.batch(), summary, one));
+        check(1, "summary_signature", () -> given.job().refresh());
+        assertThat(given.job().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+    }
+
+    @Test
+    void nothingIsEvidenceInAnAnswerThatDoesNotSayThatItIsSealed() throws Exception {
+        World.Given given = world.sealed();
+        JsonObject read = running(given.batch());
+        read.addProperty("sealed", false);
+        answersWith(read);
+        assertThat(given.job().refresh().getState()).isEqualTo(SealedBatchState.SEALED);
+    }
+
+    @Test
+    void answersThatCannotBeReadAreRefused() throws Exception {
+        World.Given given = world.accepted();
+        gateway.readAnswers.add(always(reply(200, "no")));
+        refused("not_json", () -> given.job().refresh());
+        gateway.readAnswers.add(always(reply(200, "\ufeff{}")));
+        refused("byte_order_mark", () -> given.job().refresh());
+        gateway.readAnswers.add(always(Reply.answer(200, null, new byte[] {0x22, (byte) 0xff, 0x22})));
+        refused("not_utf8", () -> given.job().refresh());
+        gateway.readLimit = 100;
+        gateway.readAnswers.add(always(Reply.answer(200, null, new byte[101])));
+        refused("too_large", "read answer exceeds 100 bytes", "", () -> given.job().refresh());
+        gateway.readAnswers.add(always(Reply.answer(200, null, new byte[101])));
+        refused("too_large", "read answer exceeds 100 bytes", "", () -> given.job().results());
+    }
+
+    // --- the gateway says no --------------------------------------------------------------------------------------------
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', nullValues = "-", value = {
+        "410 | batch_deleted | DELETED | batch_deleted | was deleted",
+        "410 | batch_expired | EXPIRED | batch_expired | 28-day read window",
+        "410 | sealing_key_lost | KEY_LOST | sealing_key_lost | contact support with the batch ID",
+        "410 | not_found | STOPPED | not_found | the read was answered 410 not_found",
+        "403 | batch_deleted | STOPPED | batch_deleted | the read was answered 403 batch_deleted",
+        "401 | invalid_api_key | STOPPED | invalid_api_key | 401 invalid_api_key",
+        "500 | - | STOPPED | 500 | answered 500",
+        "400 | a code of its own | STOPPED | unknown_code | 400 with a code that this library does not name",
+        "307 | - | STOPPED | 307 | answered 307",
+        "202 | - | STOPPED | 202 | answered 202",
+    })
+    void aReadThatIsAnswered(int status, String code, Outcome outcome, String reason, String text) throws Exception {
+        World.Given given = world.accepted();
+        StandInGateway.Answer answer = always(code == null ? reply(status, "") : refuse(status, code));
+        gateway.readAnswers.add(answer);
+        gateway.readAnswers.add(answer);
+        for (ThrowingCallable call : List.<ThrowingCallable>of(() -> given.job().refresh(), () -> given.job().results())) {
+            SealedBatchReadException error = readError(reason, outcome, text, call);
+            assertThat(error.getStatusCode()).isEqualTo(status);
+            assertThat(error.isProofOfAcceptance()).isFalse();
+            assertThat(error.getPayload()).isNull();
+            assertThat(error.getMessage()).doesNotContain("words of the gateway").doesNotContain("a code of its own");
+        }
+        assertThat(gateway.asked).hasSize(2);
+        assertThat(given.job().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+    }
+
+    @Test
+    void aPoolOrdersReadWindowIsShorter() throws Exception {
+        World.Given given = world.sealed("pool.json", World.ORDERS, new PoolTerms("85%", "4h", "cancel", null), null, null);
+        gateway.readAnswers.add(always(refuse(410, "batch_expired")));
+        readError("batch_expired", Outcome.EXPIRED, "The 25-day read window from endedAt has closed", () -> given.job().refresh());
+    }
+
+    @Test
+    void a404ProvesNothingUnlessTheJobFileHoldsTheEpochsReceipt() throws Exception {
+        StandInGateway.Answer absent = always(refuse(404, "not_found"));
+        World.Given sealed = world.sealed("a.json", World.ORDERS, null, null, null);
+        gateway.readAnswers.add(absent);
+        assertThat(readError("not_found", Outcome.NOT_FOUND, "A 404 is not signed and proves nothing",
+                () -> sealed.job().refresh()).isProofOfAcceptance()).isFalse();
+        World.Given accepted = world.accepted(world.sealed("b.json", World.ORDERS, null, null, null), true);
+        gateway.readAnswers.add(absent);
+        assertThat(readError("not_found", Outcome.NOT_FOUND, "holds proof, signed by the epoch",
+                () -> accepted.job().refresh()).isProofOfAcceptance()).isTrue();
+        World.Given without = world.accepted(world.sealed("c.json", World.ORDERS, null, null, null), false);
+        gateway.readAnswers.add(absent);
+        assertThat(readError("not_found", Outcome.NOT_FOUND, "accepted batch without a saved receipt",
+                () -> without.job().refresh()).isProofOfAcceptance()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 429, 502, 503, 504})
+    void aReadIsMadeAgainAfter(int status) throws Exception {
+        World.Given given = world.accepted();
+        StandInGateway.Answer answer = status == 0 ? lost() : always(refuse(status, "unit"));
+        gateway.readAnswers.add(answer);
+        gateway.readAnswers.add(answer);
+        assertThat(given.job().refresh().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(gateway.asked).hasSize(3);
+        assertThat(world.time.pauses).containsExactly(1000L, 2000L);
+    }
+
+    @Test
+    void aReadGoesOnFor60SecondsUnlessATimeIsGiven() throws Exception {
+        World.Given given = world.accepted();
+        for (int count = 0; count < 20; count++) {
+            gateway.readAnswers.add(always(reply(503, error("unit"), 5)));
+        }
+        SealedBatchReadException error = readError("unavailable", Outcome.UNAVAILABLE, "503 with a code",
+                () -> given.job().refresh());
+        assertThat(error.getStatusCode()).isEqualTo(503);
+        assertThat(world.time.pauses).containsExactly(5000L, 5000L, 5000L, 8000L, 16_000L);
+        gateway.asked.clear();
+        readError("unavailable", Outcome.UNAVAILABLE, "", () -> given.job().refresh(Duration.ZERO));
+        assertThat(gateway.asked).hasSize(1);
+        gateway.readAnswers.clear();
+        gateway.readAnswers.add(lost());
+        assertThat(readError("unavailable", Outcome.UNAVAILABLE, "no answer (SocketException)",
+                () -> given.job().results(Duration.ZERO)).getStatusCode()).isZero();
+    }
+
+    @Test
+    void aPauseThatEndsLateLeavesNoTimeForAnotherRead() throws Exception {
+        World.Given given = world.accepted();
+        world.time.late = 10_000;
+        gateway.readAnswers.add(lost());
+        readError("unavailable", Outcome.UNAVAILABLE, "", () -> given.job().refresh(Duration.ofSeconds(5)));
+        assertThat(gateway.asked).hasSize(1);
+    }
+
+    @Test
+    void aTimeThatMeansNothingIsRefusedAndTheLongestOneIsTaken() throws Exception {
+        World.Given given = world.accepted();
+        for (Duration odd : Arrays.asList(null, Duration.ofMillis(-1))) {
+            assertThatThrownBy(() -> given.job().refresh(odd)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> given.job().await(odd)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> given.job().results(odd)).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(gateway.asked).isEmpty();
+        gateway.readAnswers.add(lost());
+        given.job().refresh(Duration.ofSeconds(Long.MAX_VALUE));
+        assertThat(gateway.asked).hasSize(2);
+    }
+
+    // --- ending a call ----------------------------------------------------------------------------------------------------
+
+    /** The call ends as cancelled, and the thread keeps its interrupt. */
+    private static void cancelled(ThrowingCallable call) {
+        Throwable thrown = catchThrowable(call);
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(thrown).isInstanceOf(InternalException.class).hasMessage("TrustedRouter request cancelled");
+        assertThat(((InternalException) thrown).getStatusCode()).isEqualTo(499);
+    }
+
+    @Test
+    void anInterruptEndsAReadAndTheNextOneToo() throws Exception {
+        World.Given given = world.accepted();
+        gateway.readAnswers.add((body, view) -> {
+            Thread.currentThread().interrupt();
+            return refuse(503, "unit");
+        });
+        cancelled(() -> given.job().refresh());
+        Thread.currentThread().interrupt();
+        cancelled(() -> given.job().refresh());
+        Thread.currentThread().interrupt();
+        cancelled(() -> given.job().await(Duration.ofMinutes(1)));
+        Thread.currentThread().interrupt();
+        cancelled(() -> given.job().results());
+        assertThat(gateway.asked).hasSize(1);
+    }
+
+    @Test
+    void whatIsReadFromTheFileAloneIsNotCutShortByAnInterrupt() throws Exception {
+        World.Given given = world.accepted();
+        byte[] saved = Holder.json(gateway.finished(given.batch()));
+        Thread.currentThread().interrupt();
+        SealedBatchState state = given.job().getState();
+        SealedBatchSummary summary = given.job().verify(saved);
+        SealedBatchJob opened = world.batches().open(world.file());
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(state).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(summary.getCount()).isEqualTo(3);
+        assertThat(opened.getId()).isEqualTo(given.job().getId());
+    }
+
+    // --- await --------------------------------------------------------------------------------------------------------------
+
+    @Test
+    void awaitReadsUntilTheJobHasEndedAtLongerAndLongerPauses() throws Exception {
+        World.Given given = world.accepted();
+        for (int count = 0; count < 12; count++) { answersWith(running(given.batch())); }
+        given.batch().ended = true;
+        SealedBatchStatus status = given.job().await(Duration.ofHours(1));
+        assertThat(status.isEnded()).isTrue();
+        assertThat(status.getStatus()).isEqualTo("completed");
+        assertThat(gateway.asked).hasSize(13);
+        assertThat(world.time.pauses.subList(0, 4)).containsExactly(2000L, 3000L, 4500L, 6750L);
+        assertThat(world.time.pauses).hasSize(12).allMatch(pause -> pause <= 60_000).endsWith(60_000L);
+    }
+
+    @Test
+    void awaitGivesUpWhenNoFurtherReadFitsInItsTime() throws Exception {
+        World.Given given = world.accepted();
+        readError("timeout", Outcome.TIMEOUT, "its status was in_progress, as the gateway said it; not signed",
+                () -> given.job().await(Duration.ofSeconds(6)));
+        assertThat(gateway.asked).hasSize(3);
+        assertThat(world.time.pauses).containsExactly(2000L, 3000L);
+    }
+
+    @Test
+    void awaitPausesForAsLongAsTheGatewaySaysAndNoLongerThanItsOwnTime() throws Exception {
+        World.Given given = world.accepted();
+        gateway.readAnswers.add(always(reply(200, running(given.batch()), 7)));
+        given.batch().ended = true;
+        assertThat(given.job().await(Duration.ofMinutes(1)).isEnded()).isTrue();
+        assertThat(world.time.pauses).containsExactly(7000L);
+        assertThat(gateway.asked).hasSize(2);
+        gateway.readAnswers.add(always(reply(200, running(given.batch()), 7)));
+        readError("timeout", Outcome.TIMEOUT, "", () -> given.job().await(Duration.ofSeconds(6)));
+        assertThat(world.time.pauses).containsExactly(7000L); // no pause, and no further read
+        assertThat(gateway.asked).hasSize(3);
+    }
+
+    @Test
+    void readingTheJobFileAgainBeforeAReadTakesOfTheTimeToo() throws Exception {
+        world.accepted();
+        world.time.disk = new Disk() {
+            @Override
+            byte[] content(Path file, int size) throws IOException {
+                if (file.equals(world.file()) && world.time.pauses.size() == 1) { world.time.now += 60_000; }
+                return super.content(file, size);
+            }
+        };
+        SealedBatchJob job = world.batches().open(world.file());
+        readError("timeout", Outcome.TIMEOUT, "", () -> job.await(Duration.ofSeconds(6)));
+        assertThat(gateway.asked).hasSize(1);
+        assertThat(world.time.pauses).containsExactly(2000L);
+    }
+
+    @Test
+    void aStatusThatTheLibraryDoesNotNameReachesNoError() throws Exception {
+        World.Given given = world.accepted();
+        JsonObject odd = running(given.batch());
+        odd.addProperty("status", "unit words");
+        answersWith(odd);
+        readError("timeout", Outcome.TIMEOUT, "its status was unknown,", () -> given.job().await(Duration.ZERO));
+        answersWith(odd);
+        readError("not_finished", Outcome.NOT_FINISHED, "its status is unknown,", () -> given.job().results());
+        answersWith(odd);
+        SealedBatchStatus status = given.job().refresh();
+        assertThat(status.getStatus()).isEqualTo("unit words");
+        assertThat(status.toString()).doesNotContain("unit words");
+    }
+
+    // --- the results ------------------------------------------------------------------------------------------------------------
+
+    @Test
+    void resultsComeInRequestOrderEachVerifiedAndOpened() throws Exception {
+        World.Given given = world.accepted();
+        JsonArray answers = new JsonArray();
+        for (int index : new int[] {2, 0, 1}) { answers.add(gateway.answerOf(given.batch(), index)); }
+        answersWith(finished(given.batch(), gateway.summaryOf(given.batch()), answers));
+        List<SealedBatchResult> results = all(given.job().results());
+        assertThat(results).extracting(SealedBatchResult::getIndex).containsExactly(0, 1, 2);
+        assertThat(results).extracting(SealedBatchResult::getCustomId).containsExactly("first", "second", "third");
+        for (SealedBatchResult result : results) {
+            JsonObject request = Vectors.parse(World.ORDERS.get(result.getIndex()));
+            assertThat(result.getResponse().get("status_code").getAsInt()).isEqualTo(200);
+            assertThat(result.getResponse().getAsJsonObject("body").get("echo")).isEqualTo(request.get("body"));
+            assertThat(result.getError()).isNull();
+            assertThat(result.getRun()).isEmpty();
+            assertThat(result).hasToString("SealedBatchResult{index=" + result.getIndex() + ", run=}");
+        }
+        byte[] plaintext = results.get(1).getPlaintext();
+        assertThat(Vectors.string(plaintext)).isEqualTo(StandInGateway.plaintext(given.batch(), 1));
+        plaintext[0] = 0;
+        assertThat(results.get(1).getPlaintext()[0]).isEqualTo((byte) '{');
+    }
+
+    @Test
+    void aLoopTakesTheResultsOnce() throws Exception {
+        World.Given given = world.accepted();
+        given.batch().ended = true;
+        SealedBatchResults results = given.job().results();
+        List<Integer> seen = new ArrayList<>();
+        for (SealedBatchResult result : results) { seen.add(result.getIndex()); }
+        assertThat(seen).containsExactly(0, 1, 2);
+        assertThat(results.read()).isNull();
+        assertThatThrownBy(results::iterator).isInstanceOf(IllegalStateException.class);
+        SealedBatchResults mixed = given.job().results();
+        assertThat(mixed.read().getIndex()).isZero();
+        Iterator<SealedBatchResult> rest = mixed.iterator();
+        assertThat(rest.next().getIndex()).isEqualTo(1);
+        assertThat(rest.next().getIndex()).isEqualTo(2);
+        assertThat(rest.hasNext()).isFalse();
+        assertThatThrownBy(rest::next).isInstanceOf(NoSuchElementException.class);
+    }
+
+    @Test
+    void anAnswerThatIsNoResultObjectIsGivenAsItOpened() throws Exception {
+        List<String> texts = List.of("[]", "{\"custom_id\":7,\"response\":[1],\"error\":\"no\"}", "{\"error\":{\"code\":\"unit\"}}",
+                "not JSON", "\ufeff{}");
+        World.Given given = world.accepted(world.sealed("odd.json", List.of("{}", "{}", "{}", "{}", "{}"), null, null, null), true);
+        JsonArray answers = new JsonArray();
+        for (int index = 0; index < texts.size(); index++) {
+            answers.add(StandInGateway.answerOf(given.batch(), index, given.batch().by, "", texts.get(index),
+                    given.batch().view.parsed.resultPublic));
+        }
+        answersWith(finished(given.batch(), gateway.summaryOf(given.batch()), answers));
+        List<SealedBatchResult> results = all(given.job().results());
+        assertThat(results).extracting(SealedBatchResult::getCustomId).containsOnlyNulls();
+        assertThat(results).extracting(SealedBatchResult::getResponse).containsOnlyNulls();
+        assertThat(results.get(2).getError()).hasToString("{\"code\":\"unit\"}");
+        assertThat(results).extracting(result -> Vectors.string(result.getPlaintext())).isEqualTo(texts);
+    }
+
+    @Test
+    void theAnswersOfAPoolOrderComeFromTheRunsThatItsSummaryKeeps() throws Exception {
+        World.Given given = world.accepted(world.sealed("pool.json", World.ORDERS, new PoolTerms("85%", "24h", "cancel", null),
+                null, null), true);
+        given.batch().ended = true;
+        assertThat(all(given.job().results())).extracting(SealedBatchResult::getRun).containsExactly("9-1", "9-1", "9-1");
+        gateway.run = "9-2";
+        JsonArray answers = gateway.answersOf(given.batch());
+        gateway.run = "9-1";
+        answersWith(finished(given.batch(), gateway.summaryOf(given.batch()), answers));
+        check(3, "answer_run", () -> given.job().results());
+    }
+
+    @Test
+    void nothingIsGivenOfASetWithOneThatFails() throws Exception {
+        World.Given given = world.sealed();
+        StandInGateway.Job batch = given.batch();
+        answersWith(finished(batch, gateway.summaryOf(batch, other, Holder.AS_IT_IS), gateway.answersOf(batch)));
+        check(1, "summary_signature", () -> given.job().results());
+        // What did verify in the read is still evidence that the batch exists.
+        assertThat(given.job().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        JsonArray two = gateway.answersOf(batch);
+        two.remove(1);
+        answersWith(finished(batch, gateway.summaryOf(batch), two));
+        check(2, "answer_set", () -> given.job().results());
+        JsonArray three = gateway.answersOf(batch);
+        three.set(2, StandInGateway.answerOf(batch, 2, other, "", "{}", batch.view.parsed.resultPublic));
+        answersWith(finished(batch, gateway.summaryOf(batch), three));
+        check(3, "answer_signature", () -> given.job().results());
+    }
+
+    @Test
+    void anAnswerThatDoesNotOpenEndsTheReadingAtThatAnswer() throws Exception {
+        World.Given given = world.accepted();
+        JsonArray answers = gateway.answersOf(given.batch());
+        byte[] another = Hpke.KeyPair.fromSeed(new byte[32]).publicHalf;
+        answers.set(1, StandInGateway.answerOf(given.batch(), 1, given.batch().by, "", "{}", another));
+        JsonObject read = finished(given.batch(), gateway.summaryOf(given.batch()), answers);
+        answersWith(read);
+        SealedBatchResults results = given.job().results();
+        assertThat(results.read().getIndex()).isZero();
+        for (int time = 0; time < 2; time++) { // it is not left out: the next call comes to it again
+            SealedCheckException error = (SealedCheckException) refused("answer_open", results::read);
+            assertThat(error.getCheck()).isEqualTo(4);
+            assertThat(error.getIndex()).isEqualTo(1);
+        }
+        answersWith(read);
+        List<Integer> seen = new ArrayList<>();
+        assertThatThrownBy(() -> {
+            for (SealedBatchResult result : given.job().results()) { seen.add(result.getIndex()); }
+        }).isInstanceOf(UncheckedIOException.class).hasCauseInstanceOf(SealedCheckException.class);
+        assertThat(seen).containsExactly(0);
+    }
+
+    @Test
+    void aJobThatHasNotEndedHasNoResultsYet() throws Exception {
+        World.Given given = world.accepted();
+        readError("not_finished", Outcome.NOT_FINISHED, "its status is in_progress", () -> given.job().results());
+    }
+
+    @Test
+    void aSavedAnswerIsVerifiedWithoutTheNetwork() throws Exception {
+        World.Given given = world.accepted();
+        byte[] saved = Holder.json(gateway.finished(given.batch()));
+        assertThat(given.job().verify(saved).getStatus()).isEqualTo(SealedBatchSummary.Status.COMPLETED);
+        refused("read_answer", () -> given.job().verify(Holder.json(running(given.batch()))));
+        refused("not_json", () -> given.job().verify(utf8("no")));
+        assertThat(gateway.asked).isEmpty();
+    }
+
+    // --- a result key that is kept elsewhere ------------------------------------------------------------------------------------
+
+    /** A result key that is kept elsewhere, and counts how often it is asked. */
+    static class KeptElsewhere implements ExternalResultKey {
+        final Hpke.KeyPair pair;
+        int asked;
+
+        KeptElsewhere() {
+            try {
+                pair = Hpke.KeyPair.fromSeed(Hpke.randomBytes(new java.security.SecureRandom(), 32));
+            } catch (GeneralSecurityException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+
+        @Override
+        public String getSuite() { return Vectors.X25519; }
+
+        @Override
+        public byte[] getPublicKey() { return pair.publicHalf.clone(); }
+
+        @Override
+        public String getName() { return "unit hsm slot 1"; }
+
+        @Override
+        public byte[] decapsulate(byte[] enc) throws IOException {
+            asked++;
+            try {
+                return Hpke.decapsulate(pair, enc);
+            } catch (GeneralSecurityException refused) {
+                throw new IOException(refused);
+            }
+        }
+    }
+
+    private World.Given keptElsewhere(ExternalResultKey key) throws Exception {
+        World.Given given = world.accepted(world.sealed("orders.sealed.json", World.ORDERS, null, key, null), true);
+        given.batch().ended = true;
+        return given;
+    }
+
+    @Test
+    void aResultKeyKeptElsewhereOpensTheAnswers() throws Exception {
+        KeptElsewhere key = new KeptElsewhere();
+        World.Given given = keptElsewhere(key);
+        assertThat(world.stored().getAsJsonObject("result_key")).isEqualTo(Vectors.parse("{\"suite\":\"" + Vectors.X25519
+                + "\",\"public_key\":\"" + Bytes.base64(key.pair.publicHalf) + "\",\"external\":\"unit hsm slot 1\"}"));
+        assertThat(all(given.job().results())).hasSize(3);
+        assertThat(key.asked).isEqualTo(3);
+        SealedBatchJob without = world.batches().open(world.file());
+        SealedBatchException error = refused("result_key_missing", "kept elsewhere (unit hsm slot 1); pass it as the result key",
+                "", without::results);
+        assertThat(error).isInstanceOf(SealedJobFileException.class);
+        assertThat(all(world.batches().open(world.file(), key).results())).hasSize(3);
+    }
+
+    @Test
+    void anInterruptBetweenTwoResultsEndsTheReadingBeforeTheNextAnswerIsOpened() throws Exception {
+        KeptElsewhere key = new KeptElsewhere();
+        SealedBatchResults results = keptElsewhere(key).job().results();
+        assertThat(results.read().getIndex()).isZero();
+        Thread.currentThread().interrupt();
+        cancelled(results::read);
+        assertThat(key.asked).isEqualTo(1);
+        assertThat(results.read().getIndex()).isEqualTo(1); // none is left out
+    }
+
+    @Test
+    void anInterruptWhileAnAnswerIsOpenedGivesNothingOfIt() throws Exception {
+        for (boolean fails : new boolean[] {false, true}) {
+            KeptElsewhere key = new KeptElsewhere() {
+                @Override
+                public byte[] decapsulate(byte[] enc) throws IOException {
+                    Thread.currentThread().interrupt();
+                    if (fails) { throw new IllegalStateException("the key's own"); }
+                    return super.decapsulate(enc);
+                }
+            };
+            world = new World(Files.createDirectory(folder.resolve("fails-" + fails)));
+            gateway = world.gateway;
+            cancelled(keptElsewhere(key).job().results()::read);
+        }
+    }
+
+    @Test
+    void whatTheCallersOwnKeyThrowsGoesOnAsItIs() throws Exception {
+        IOException own = new IOException("the key's own");
+        SealedBatchResults results = keptElsewhere(new KeptElsewhere() {
+            @Override
+            public byte[] decapsulate(byte[] enc) throws IOException { throw own; }
+        }).job().results();
+        assertThatThrownBy(results::read).isSameAs(own);
+        for (byte[] shared : Arrays.asList(null, new byte[31], new byte[33])) {
+            world = new World(Files.createDirectory(folder.resolve("shared-" + (shared == null ? 0 : shared.length))));
+            gateway = world.gateway;
+            SealedBatchResults odd = keptElsewhere(new KeptElsewhere() {
+                @Override
+                public byte[] decapsulate(byte[] enc) { return shared; }
+            }).job().results();
+            assertThatThrownBy(odd::read).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("32 bytes");
+        }
+    }
+
+    @Test
+    void aJobWhoseXWingKeyIsKeptElsewhereIsFollowedAndVerifiedAndItsAnswersDoNotOpen() throws Exception {
+        String read = Vectors.cases("answers.json", "cases").stream().filter(one -> one.text("name").equals("managed-xwing"))
+                .findFirst().orElseThrow().text("read_response_json");
+        for (int count = 0; count < 3; count++) { gateway.readAnswers.add(always(reply(200, read))); }
+        Files.writeString(world.file(), JobFileTest.textOf("xwing_external"));
+        SealedBatchJob job = world.batches().open(world.file());
+        assertThat(job.getResultSuite()).isEqualTo(Suite.XWING.wire);
+        assertThat(job.getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        SealedBatchStatus status = job.refresh();
+        assertThat(status.isEnded()).isTrue();
+        assertThat(status.getSummary()).hasToString(job.verify(utf8(read)).toString());
+        refused("result_key_missing", job::results);
+        ExternalResultKey xwing = new KeptElsewhere() {
+            @Override
+            public String getSuite() { return Suite.XWING.wire; }
+        };
+        SealedBatchException error = refused("xwing_unavailable", world.batches().open(world.file(), xwing)::results);
+        assertThat(error).isInstanceOf(SealedCryptoUnavailableException.class);
+        assertThat(gateway.asked).hasSize(3);
+        // With the seed in the file, its key pair cannot be checked, so the same job does not open at all.
+        Files.writeString(world.file(), JobFileTest.textOf("xwing_accepted"));
+        refused("xwing_unavailable", () -> world.batches().open(world.file()));
+    }
+
+    // --- a batch that replaces another --------------------------------------------------------------------------------------------
+
+    private static final String SECOND = "second.sealed.json";
+    private World.Given first;
+
+    /** A job that replaces another one whose outcome is not known. */
+    private World.Given replacing(String named, boolean renewed) throws Exception {
+        first = world.sealed();
+        if (renewed) { gateway.renew(); }
+        return world.sealed(SECOND, World.ORDERS, null, null,
+                new JobFile.Replaces(first.batch().view, named == null ? world.file().toString() : named));
+    }
+
+    private static String told(ReplacedBatch report) {
+        return report.isAccepted() + " " + report.isJobFileFound() + " " + report.getEvidence();
+    }
+
+    @Test
+    void eachReadLooksForTheBatchThatIsReplacedToo() throws Exception {
+        World.Given given = replacing(null, false);
+        gateway.readAnswers.add(always(reply(200, running(given.batch()))));
+        gateway.readAnswers.add(always(refuse(404, "not_found")));
+        ReplacedBatch report = given.job().refresh().getReplaced();
+        assertThat(report.getBatchId()).isEqualTo(first.batch().view.batchId);
+        assertThat(report.getJobFile()).isEqualTo(world.file().toString());
+        assertThat(told(report)).isEqualTo("false true null");
+        assertThat(told(given.job().refresh().getReplaced())).isEqualTo("true true receipt");
+        // Once verified it stays known, and only the file is looked for again.
+        Files.delete(world.file());
+        gateway.readAnswers.add(always(reply(200, running(given.batch()))));
+        gateway.readAnswers.add(always(refuse(404, "not_found")));
+        assertThat(told(given.job().refresh().getReplaced())).isEqualTo("true false receipt");
+        assertThat(gateway.asked).hasSize(6);
+        assertThat(world.stored(SECOND).get("state").getAsString()).isEqualTo("accepted");
+    }
+
+    @Test
+    void aSummaryOrAnAnswerOfTheReplacedBatchIsEvidenceToo() throws Exception {
+        World.Given given = replacing(null, false);
+        first.batch().ended = true;
+        assertThat(told(given.job().refresh().getReplaced())).isEqualTo("true true summary");
+        // What was found first stays, and another job object begins anew.
+        first.batch().ended = false;
+        assertThat(told(given.job().refresh().getReplaced())).isEqualTo("true true summary");
+        JsonObject read = finished(first.batch(), gateway.summaryOf(first.batch(), other, Holder.AS_IT_IS),
+                gateway.answersOf(first.batch()));
+        gateway.readAnswers.add(always(reply(200, running(given.batch()))));
+        gateway.readAnswers.add(always(reply(200, read)));
+        assertThat(told(world.batches().open(world.file(SECOND)).refresh().getReplaced())).isEqualTo("true true answer");
+    }
+
+    @Test
+    void theReplacedBatchIsCheckedWithItsOwnEpochsKey() throws Exception {
+        World.Given given = replacing(null, true);
+        assertThat(first.batch().view.epoch).isNotEqualTo(given.batch().view.epoch);
+        for (Holder.Signer by : List.of(other, given.batch().by, first.batch().by)) {
+            JsonObject read = running(first.batch());
+            read.add("seal", StandInGateway.seal(first.batch(), by));
+            gateway.readAnswers.add(always(reply(200, running(given.batch()))));
+            gateway.readAnswers.add(always(reply(200, read)));
+            assertThat(given.job().refresh().getReplaced().isAccepted()).isEqualTo(by == first.batch().by);
+        }
+    }
+
+    @Test
+    void anErrorOfTheJobsOwnReadTellsWhatWasFoundOfTheBatchThatItReplaces() throws Exception {
+        World.Given given = replacing(null, false);
+        StandInGateway.Answer absent = always(refuse(404, "not_found"));
+        gateway.readAnswers.add(absent);
+        gateway.readAnswers.add(absent);
+        SealedBatchException error = readError("not_found", Outcome.NOT_FOUND,
+                "Nothing that its epoch signed was found for the batch this job replaces", () -> given.job().refresh());
+        assertThat(error.getReplaced().isAccepted()).isFalse();
+        gateway.readAnswers.add(absent);
+        error = readError("not_found", Outcome.NOT_FOUND, "was accepted after all, by something its epoch signed; its job file is "
+                + world.file() + ". This job's own state is still sealed.", () -> given.job().refresh());
+        assertThat(error.getReplaced().isAccepted()).isTrue();
+        assertThat(error.getReplaced().getBatchId()).isEqualTo(first.batch().view.batchId);
+        assertThat(error.getStackTrace()[0].getClassName()).isEqualTo(JobReader.class.getName());
+        Files.delete(world.file());
+        gateway.readAnswers.add(absent);
+        readError("not_found", Outcome.NOT_FOUND, "cannot be found; it alone opens", () -> given.job().refresh());
+        readError("timeout", Outcome.TIMEOUT, "was accepted after all", () -> given.job().await(Duration.ZERO));
+        gateway.readAnswers.add(always(reply(200, "no")));
+        SealedFormatException format = (SealedFormatException) refused("not_json", "was accepted after all", "",
+                () -> given.job().refresh());
+        assertThat(format.getReplaced().getEvidence()).isEqualTo("receipt");
+        JsonObject summary = gateway.summaryOf(given.batch(), other, Holder.AS_IT_IS);
+        answersWith(finished(given.batch(), summary, new JsonArray()));
+        SealedCheckException check = (SealedCheckException) refused("summary_signature", "was accepted after all", "",
+                () -> given.job().refresh());
+        assertThat(check.getCheck()).isEqualTo(1);
+        assertThat(check.getReplaced().getEvidence()).isEqualTo("receipt");
+    }
+
+    @Test
+    void theReplacedBatchsJobFileIsLookedForBesideTheJobFileAndFromHere() throws Exception {
+        Path here = Path.of("").toAbsolutePath();
+        String fromHere;
+        try {
+            fromHere = here.relativize(world.file()).toString();
+        } catch (IllegalArgumentException anotherDrive) {
+            fromHere = world.file().toString();
+        }
+        assertThat(replacing(fromHere, false).job().refresh().getReplaced().isJobFileFound()).isTrue();
+        Files.delete(world.file());
+        Files.delete(world.file(SECOND));
+        World.Given beside = replacing("orders.sealed.json", false);
+        assertThat(beside.job().refresh().getReplaced().isJobFileFound()).isTrue();
+        // What has the name must be that very batch's file, and name its epoch.
+        JobFile.Replaces original = JobFile.decode(Files.readAllBytes(world.file(SECOND))).replaces;
+        BatchView view = original.view();
+        for (BatchView another : List.of(new BatchView(view.header, view.enc, "0".repeat(32), view.signingKey),
+                new BatchView(view.header, view.enc, view.epoch, new byte[32]), beside.batch().view)) {
+            Files.delete(world.file(SECOND));
+            World.Given changed = world.sealed(SECOND, World.ORDERS, null, null, new JobFile.Replaces(another, "orders.sealed.json"));
+            assertThat(changed.job().refresh().getReplaced().isJobFileFound()).isFalse();
+        }
+        // A name that is none on this system is no file either.
+        Files.delete(world.file(SECOND));
+        World.Given odd = world.sealed(SECOND, World.ORDERS, null, null, new JobFile.Replaces(view, "a\0b"));
+        assertThat(odd.job().refresh().getReplaced().isJobFileFound()).isFalse();
+    }
+
+    // --- a job object keeps to its own batch ------------------------------------------------------------------------------------------
+
+    @Test
+    void aJobObjectNeverFollowsAFileThatNowHoldsAnotherBatch() throws Exception {
+        World.Given given = world.accepted();
+        world.accepted(world.sealed(SECOND, World.ORDERS, null, null, null), true);
+        Files.write(world.file(), Files.readAllBytes(world.file(SECOND)));
+        byte[] saved = Holder.json(gateway.finished(given.batch()));
+        for (ThrowingCallable call : List.<ThrowingCallable>of(() -> given.job().getState(), () -> given.job().refresh(),
+                () -> given.job().await(Duration.ZERO), () -> given.job().results(), () -> given.job().verify(saved))) {
+            refused("job_file_changed", "now holds another batch", "", call);
+        }
+        assertThat(gateway.asked).isEmpty();
+    }
+
+    @Test
+    void openingAJobFileNeedsNoNetworkAndNoKeyOfTheClient() throws Exception {
+        World.Given given = world.accepted();
+        gateway.apiKey = null;
+        SealedBatchJob job = world.batches().open(world.file());
+        assertThat(job.getId()).isEqualTo(given.batch().view.batchId);
+        assertThat(job.getJobFile()).isEqualTo(world.file());
+        assertThat(job.getSuite()).isEqualTo(Vectors.X25519);
+        assertThat(job.getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(job).hasToString("SealedBatchJob{id=" + job.getId() + ", jobFile=" + world.file() + "}");
+        assertThat(gateway.asked).isEmpty();
+        refused("job_file_missing", () -> world.batches().open(world.file("none.json")));
+    }
+}

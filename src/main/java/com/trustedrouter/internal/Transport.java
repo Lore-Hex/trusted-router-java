@@ -11,6 +11,8 @@ import java.io.InterruptedIOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.Call;
@@ -101,6 +103,7 @@ public final class Transport {
     /** Internal cancellation bridge used by the CompletableFuture facade. */
     public static final class CancellationToken {
         private final AtomicBoolean cancelled = new AtomicBoolean();
+        private final CountDownLatch stopped = new CountDownLatch(1);
         private final AtomicReference<Call> call = new AtomicReference<Call>();
 
         /**
@@ -108,6 +111,7 @@ public final class Transport {
          */
         public void cancel() {
             cancelled.set(true);
+            stopped.countDown();
             Call active = call.get();
             if (active != null) {
                 active.cancel();
@@ -115,6 +119,12 @@ public final class Transport {
         }
 
         boolean isCancelled() { return cancelled.get(); }
+
+        /** Waits for this long, or until the token is cancelled, which it then says. */
+        boolean awaitCancelled(long millis) throws InterruptedException {
+            return stopped.await(millis, TimeUnit.MILLISECONDS);
+        }
+
         void attach(Call value) {
             call.set(value);
             if (cancelled.get()) {
@@ -138,6 +148,11 @@ public final class Transport {
      */
     public static void bindCancellation(CancellationToken token) {
         CANCELLATION.set(token);
+    }
+
+    /** The token of the current worker thread, or null on a thread that has none. */
+    static CancellationToken currentCancellation() {
+        return CANCELLATION.get();
     }
 
     /** Clears the current worker's cancellation token. */
@@ -247,6 +262,16 @@ public final class Transport {
      */
     public String getControlBaseUrl() {
         return controlBaseUrl;
+    }
+
+    /**
+     * What sends the requests of sealed batches: to the configured base URL only, each of them once, and
+     * without telemetry.
+     *
+     * @return a sender on this transport's client
+     */
+    public SingleSender singleSender() {
+        return new SingleSender(requestFactory, baseUrl, options.getApiKey());
     }
 
     /**

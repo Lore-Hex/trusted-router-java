@@ -577,6 +577,15 @@
   },
   {
     "site": [
+      "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+      "BroadCatch",
+      "} catch (IOException | RuntimeException failed) {"
+    ],
+    "count": 1,
+    "reason": "Nothing is swallowed: a call that was ended meanwhile says so, and otherwise the failure, which can be that of the caller's own result key, goes on as it is."
+  },
+  {
+    "site": [
       "src/main/java/com/trustedrouter/internal/batches/Json.java",
       "InputLaundering",
       "double number = Double.parseDouble(spelling);"

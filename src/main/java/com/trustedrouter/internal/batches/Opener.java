@@ -1,5 +1,6 @@
 package com.trustedrouter.internal.batches;
 
+import com.trustedrouter.batches.Batches.ExternalResultKey;
 import com.trustedrouter.batches.SealedCryptoUnavailableException;
 import com.trustedrouter.batches.SealedFormatException;
 import java.io.IOException;
@@ -49,12 +50,38 @@ interface Opener {
             throw new SealedFormatException("public_key_unusable", "the seed gives no usable key", null);
         }
         return (enc, info, ciphertext) -> {
+            byte[] shared;
             try {
-                return Hpke.open(Hpke.decapsulate(pair, enc), info, new byte[0], ciphertext);
-            } catch (GeneralSecurityException unopened) {
-                // Why it does not open says nothing that a caller could use.
-                throw new SealedFormatException("hpke_open", "", null);
+                shared = Hpke.decapsulate(pair, enc);
+            } catch (GeneralSecurityException refused) {
+                throw unopened();
             }
+            return opened(shared, info, ciphertext);
         };
+    }
+
+    /** Opens with a key that the caller keeps elsewhere. What that key throws goes on as it is. */
+    static Opener withExternal(ExternalResultKey key) throws IOException {
+        requireUsable(Suite.named(key.getSuite()));
+        return (enc, info, ciphertext) -> {
+            byte[] shared = key.decapsulate(enc.clone());
+            if (shared == null || shared.length != 32) {
+                throw new IllegalArgumentException("decapsulate must return the KEM's shared secret, 32 bytes");
+            }
+            return opened(shared, info, ciphertext);
+        };
+    }
+
+    private static byte[] opened(byte[] shared, byte[] info, byte[] ciphertext) throws SealedFormatException {
+        try {
+            return Hpke.open(shared, info, new byte[0], ciphertext);
+        } catch (GeneralSecurityException refused) {
+            throw unopened();
+        }
+    }
+
+    /** Why it does not open says nothing that a caller could use. */
+    private static SealedFormatException unopened() {
+        return new SealedFormatException("hpke_open", "", null);
     }
 }

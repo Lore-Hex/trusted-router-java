@@ -1,0 +1,80 @@
+package com.trustedrouter.batches;
+
+import com.google.gson.JsonObject;
+
+/** One answer, verified and opened. Its text form shows nothing of the request or the answer. */
+public final class SealedBatchResult {
+    private final int index;
+    private final String customId;
+    private final JsonObject response;
+    private final JsonObject error;
+    private final String run;
+    private final byte[] plaintext;
+
+    /**
+     * Creates a SealedBatchResult.
+     *
+     * @param index the request's position, from 0
+     * @param customId the request's own name, or null
+     * @param response the response, or null
+     * @param error the error, or null
+     * @param run the run of a Pool order that gave the answer, or an empty text
+     * @param plaintext the answer as it opened
+     */
+    public SealedBatchResult(int index, String customId, JsonObject response, JsonObject error, String run,
+                             byte[] plaintext) {
+        this.index = index;
+        this.customId = customId;
+        this.response = response;
+        this.error = error;
+        this.run = run;
+        this.plaintext = plaintext.clone();
+    }
+
+    /**
+     * The request's position in the batch, from 0.
+     *
+     * @return the index
+     */
+    public int getIndex() { return index; }
+
+    /**
+     * The request's own name, as the answer repeats it.
+     *
+     * @return the {@code custom_id}, or null when the answer has none
+     */
+    public String getCustomId() { return customId; }
+
+    /**
+     * The response, with its {@code status_code} and {@code body}.
+     *
+     * @return the response, or null when the answer has none that is an object
+     */
+    public JsonObject getResponse() { return response; }
+
+    /**
+     * Why there is no response.
+     *
+     * @return the error, or null when the answer has none that is an object
+     */
+    public JsonObject getError() { return error; }
+
+    /**
+     * Names the run of a Pool order that gave the answer.
+     *
+     * @return the run, or an empty text for any other batch
+     */
+    public String getRun() { return run; }
+
+    /**
+     * The answer as it opened. The name, the response and the error are read from it.
+     *
+     * @return a copy of the bytes
+     */
+    public byte[] getPlaintext() { return plaintext.clone(); }
+
+    @Override
+    public String toString() {
+        return "SealedBatchResult{index=" + index + ", run=" + run + '}';
+    }
+}

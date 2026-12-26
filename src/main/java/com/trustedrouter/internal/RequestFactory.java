@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Authenticator;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -31,6 +32,7 @@ import okhttp3.RequestBody;
  */
 public final class RequestFactory {
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
+    private static final MediaType PLAIN_JSON = MediaType.get("application/json");
 
     private final String apiKey;
     private final OkHttpClient client;
@@ -220,6 +222,43 @@ public final class RequestFactory {
             requestBody = RequestBody.Companion.create(new byte[0], JSON);
         }
         request.method(method, requestBody);
+        return request.build();
+    }
+
+    /** The client that every request goes out on, with the guards that this class adds to it. */
+    OkHttpClient client() {
+        return client;
+    }
+
+    /**
+     * One request of a sealed batch, byte for byte. It carries no telemetry. The client's API key takes the
+     * place of any credential among the default headers, since the batch belongs to that key.
+     */
+    Request batchRequest(HttpUrl url, String method, byte[] body, Map<String, String> more) {
+        Request.Builder request = new Request.Builder().url(url);
+        mergeHeaders(request, headers);
+        mergeHeaders(request, more);
+        request.header("User-Agent", userAgent());
+        request.removeHeader(ReservedHeader.NAME);
+        // OkHttp then asks for gzip itself and decodes it. With a value of the caller's it would decode nothing.
+        request.removeHeader("Accept-Encoding");
+        if (workspaceId != null && !workspaceId.isEmpty()) {
+            request.header("X-TrustedRouter-Workspace", workspaceId);
+        }
+        if (apiKey != null && !apiKey.isEmpty()) {
+            request.header("Authorization", "Bearer " + apiKey);
+            request.removeHeader("X-Api-Key");
+        }
+        return request.method(method, body == null ? null : RequestBody.Companion.create(body, PLAIN_JSON)).build();
+    }
+
+    /** A GET for the sealing key: public, and nothing of the client's goes with it but its version. */
+    Request anonymousBatchRequest(HttpUrl url) {
+        Request.Builder request = new Request.Builder().url(url)
+                .header("User-Agent", userAgent())
+                .header("Accept", "application/json")
+                .header("Accept-Encoding", "identity");
+        CredentialGuard.markCredentialFree(request);
         return request.build();
     }
 
