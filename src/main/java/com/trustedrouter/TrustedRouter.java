@@ -12,7 +12,7 @@ public final class TrustedRouter {
     /**
      * The version.
      */
-    public static final String VERSION = "0.4.2";
+    public static final String VERSION = "0.4.3";
     /**
      * The default api base url.
      */

@@ -25,6 +25,9 @@ TrustedRouter Python and JavaScript SDKs as of Java SDK 0.1.0.
 | Inference receipts | `ReceiptVerifier.verifyReceipt` | Yes | N/A | `ReceiptCapture` |
 | Raw extension surface | API and control request/raw request | Yes | Yes | Raw response |
 
+Batches are not part of this SDK. The Python, JavaScript and Go SDKs create and read encrypted
+batches.
+
 ## Behavioral parity gates
 
 - Inference and control-plane URLs remain separate.
