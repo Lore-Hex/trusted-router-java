@@ -577,6 +577,24 @@
   },
   {
     "site": [
+      "src/main/java/com/trustedrouter/internal/batches/CreateSender.java",
+      "BroadCatch",
+      "} catch (IOException | RuntimeException failed) {"
+    ],
+    "count": 1,
+    "reason": "Nothing is swallowed: a call that was ended meanwhile says so, and otherwise the failure, which can be that of the caller's own result key, goes on as it is."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/CreateSender.java",
+      "WireSwitch",
+      "return switch (answer.kind()) {"
+    ],
+    "count": 1,
+    "reason": "An enum of this package, made by CreateAnswer; every kind that is not named is an answer that said no."
+  },
+  {
+    "site": [
       "src/main/java/com/trustedrouter/internal/batches/CustodyBundle.java",
       "BroadCatch",
       "} catch (Exception | LinkageError failed) {"
@@ -592,6 +610,15 @@
     ],
     "count": 1,
     "reason": "The pattern allows at most 16 digits."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
+      "BroadCatch",
+      "} catch (IOException | RuntimeException | Error failed) {"
+    ],
+    "count": 1,
+    "reason": "Nothing is swallowed: the body without its job file is taken away, and the failure goes on as it is."
   },
   {
     "site": [

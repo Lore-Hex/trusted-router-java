@@ -4,8 +4,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileChannel;
-import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -164,7 +164,7 @@ class Disk {
             });
             return null;
         } catch (IOException failed) {
-            return isUnsupported(failed) ? null : failed;
+            return NO_FOLDER_SYNC.contains(words(failed)) ? null : failed;
         }
     }
 
@@ -172,13 +172,10 @@ class Disk {
         folder.force(true);
     }
 
-    private static boolean isUnsupported(IOException failed) {
-        if (failed instanceof AccessDeniedException || failed instanceof NoSuchFileException) { return false; }
-        String words = failed.getMessage();
-        if (words == null) { return false; }
-        // The message of an open has the path before the system's words.
-        int before = words.lastIndexOf(": ");
-        return NO_FOLDER_SYNC.contains(before < 0 ? words : words.substring(before + 2));
+    /** The system's words for a failure, or Java's name for it. No path is in them. */
+    static String words(IOException failed) {
+        String words = failed instanceof FileSystemException named ? named.getReason() : failed.getMessage();
+        return words == null ? failed.getClass().getSimpleName() : words;
     }
 
     /**

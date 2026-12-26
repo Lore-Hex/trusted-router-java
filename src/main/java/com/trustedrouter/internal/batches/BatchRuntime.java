@@ -4,6 +4,7 @@ import com.trustedrouter.batches.Batches.ExternalResultKey;
 import com.trustedrouter.internal.Transport;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 
 /**
  * What {@code com.trustedrouter.batches} does with sealed batches, for one client. Internal class with no
@@ -13,6 +14,7 @@ public final class BatchRuntime {
     private final Machine machine;
     private final JobFolder folder;
     private final JobReader reader;
+    final JobCreator creator;
 
     /**
      * Creates a BatchRuntime.
@@ -20,14 +22,56 @@ public final class BatchRuntime {
      * @param transport the client's own transport
      */
     public BatchRuntime(Transport transport) {
-        this(Machine.REAL, new LiveGateway(transport.singleSender()));
+        this(Machine.REAL, new LiveGateway(transport.singleSender()), ProductionChecker.OF_THIS_PROCESS);
     }
 
-    /** With another machine or another gateway, for a test. */
-    BatchRuntime(Machine machine, Gateway gateway) {
+    private BatchRuntime(Machine machine, Gateway gateway, RecipientChecker checker) {
         this.machine = machine;
         this.folder = new JobFolder(machine.disk());
         this.reader = new JobReader(machine, gateway, folder);
+        this.creator = new JobCreator(machine, gateway, checker, folder, reader);
+    }
+
+    /**
+     * A runtime that goes by another checker than production's, and by another machine and gateway. It is for tests
+     * of this package, and nothing outside the package can call it.
+     */
+    static BatchRuntime withoutProductionTrust(Machine machine, Gateway gateway, RecipientChecker checker) {
+        return new BatchRuntime(machine, gateway, checker);
+    }
+
+    /**
+     * Makes a sealed batch.
+     *
+     * @param batch the batch
+     * @return the job, whose create was accepted
+     * @throws IOException when it was not, or nothing was sent
+     */
+    public OpenBatch create(NewBatch batch) throws IOException {
+        Duration allowed = CallTime.checked(batch.timeout);
+        CryptoSupport.require();
+        machine.requireRunning();
+        JobPlace place = JobPlace.of(batch.jobFile);
+        JobPlace replaces = batch.replaces == null ? null : JobPlace.ofJob(batch.replaces);
+        JobFile created = creator.create(place, replaces, batch, allowed);
+        return opened(batch.jobFile, place, created, batch.resultKey);
+    }
+
+    /**
+     * Sends the stored create of a sealed batch again.
+     *
+     * @param jobFile the job file
+     * @param external the result key when it is kept elsewhere, or null
+     * @param timeout the time from the first send within which another one may start
+     * @return the job, which is accepted
+     * @throws IOException when it is not known to be accepted
+     */
+    public OpenBatch create(Path jobFile, ExternalResultKey external, Duration timeout) throws IOException {
+        Duration allowed = CallTime.checked(timeout);
+        CryptoSupport.require();
+        machine.requireRunning();
+        JobPlace place = JobPlace.ofJob(jobFile);
+        return opened(jobFile, place, creator.resend(place, external, allowed), external);
     }
 
     /**
@@ -41,10 +85,13 @@ public final class BatchRuntime {
     public OpenBatch open(Path jobFile, ExternalResultKey external) throws IOException {
         CryptoSupport.require();
         JobPlace place = JobPlace.ofJob(jobFile);
-        return opened(jobFile, place, folder.files.read(place), external);
+        return new OpenBatch(machine, folder, reader, jobFile, place, folder.files.read(place), external);
     }
 
-    private OpenBatch opened(Path given, JobPlace place, JobFile job, ExternalResultKey external) {
-        return new OpenBatch(machine, folder, reader, given, place, job, external);
+    /** The job that a create left, from its file. */
+    private OpenBatch opened(Path jobFile, JobPlace place, JobFile created, ExternalResultKey external)
+            throws IOException {
+        JobFile job = folder.files.read(place, created.view.batchId);
+        return new OpenBatch(machine, folder, reader, jobFile, place, job, external);
     }
 }

@@ -1,8 +1,11 @@
 package com.trustedrouter.batches;
 
 import com.trustedrouter.internal.batches.BatchRuntime;
+import com.trustedrouter.internal.batches.NewBatch;
+import com.trustedrouter.internal.batches.RequestItem;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Iterator;
 
 /** Batches of requests. */
 public final class Batches {
@@ -51,6 +54,100 @@ public final class Batches {
      */
     public Batches(BatchRuntime runtime) {
         this.runtime = runtime;
+    }
+
+    /**
+     * Makes a sealed batch.
+     *
+     * <p>The library gets the sealing key and checks it, seals, writes the job file and the sealed body beside it
+     * (its name with {@code .body}), sends the create, checks the signed receipt, marks the job file accepted and
+     * removes the stored body. If a check of the key fails ({@link SealedBatchException.SealingKeyException}),
+     * nothing is sealed, no batch is sent, and no file is left.
+     *
+     * <p>A create whose outcome is not known is sent again, the same bytes, while the batch's {@code timeout}
+     * allows. After that {@link SealedCreateUncertainException} says that the batch may exist, and both files
+     * stay. {@link #create(Path)} then sends the stored body again.
+     *
+     * <p><b>A Pool order</b> has a grade as its model ({@code professional}, say) and terms, such as a {@code
+     * max_price} of {@code "85%"}, a {@code finish_within} of {@code "4h"} and {@code "cancel"} as {@code
+     * on_deadline}. For now a sealed order takes a {@code finish_within} from 60 seconds to three days, and not
+     * {@code "instant"}. Its {@code on_deadline} has to be given, as {@code "cancel"}: left out, it means
+     * {@code "spot"}, which a sealed order cannot have. Its {@code min_privacy} is {@code "confidential"}, or left
+     * out. The terms are sent as you give them. Terms without a valid form end the call with {@link
+     * SealedFormatException} before anything is sealed or sent. A term that the gateway does not take ends it with
+     * {@link SealedCreateException}, whose {@link SealedCreateException#getParam()} names it. The create does not
+     * check the credit for the order. If the gateway records a refusal for too little credit, the job ends as
+     * {@code failed}. If it first records that the time to place the order is over (one hour from the create, or
+     * {@code finish_within} if that is shorter), the job ends as {@code expired}. Neither costs anything.
+     *
+     * <p><b>{@code replaces}</b> names the job file of a batch whose requests these are, sealed again on your word:
+     * a second batch may then run and be charged beside the first. It names only a job that is not known to be
+     * accepted.
+     *
+     * <p>What goes wrong with the batch is a {@link SealedBatchException} of one kind or another. An error of
+     * another family that comes after the files were written, such as the one of a call that was ended, leaves both
+     * files in place: the batch may exist if an attempt was made before it.
+     *
+     * @param batch the batch
+     * @return the job, whose create was accepted
+     * @throws SealedBatchException.SealingKeyException when the sealing key could not be got, or fails a check
+     * @throws SealedFormatException when the batch does not have its form, or does not fit in one create
+     * @throws SealedJobFileException when one of the two names is taken, or a file is not what was written
+     * @throws SealedCreateException when the create did not end accepted
+     * @throws SealedCryptoUnavailableException when this platform lacks what sealing needs
+     * @throws IOException when the system cannot write the files, or the call was ended
+     */
+    public SealedBatchJob create(NewSealedBatch batch) throws IOException {
+        return new SealedBatchJob(runtime.create(new NewBatch(batch.jobFile, batch.endpoint, batch.model,
+                items(batch.requests), batch.pool == null ? null : batch.pool.toJson(), batch.keepCustomIds, batch.replaces,
+                batch.resultKey, batch.timeout)));
+    }
+
+    /** The requests as the engine takes them, each made only when it is asked for. */
+    private static Iterable<RequestItem> items(Iterable<BatchRequest> requests) {
+        return () -> {
+            Iterator<BatchRequest> given = requests.iterator();
+            return new Iterator<RequestItem>() {
+                @Override
+                public boolean hasNext() { return given.hasNext(); }
+
+                @Override
+                public RequestItem next() {
+                    BatchRequest next = given.next();
+                    return next == null ? null : next.item;
+                }
+            };
+        };
+    }
+
+    /**
+     * Sends the stored body of a create again whose outcome is not known, byte for byte, with no new look at the
+     * sealing key. The gateway makes one batch of them, however often they come. A job that is accepted already is
+     * given as it is.
+     *
+     * @param jobFile the job file
+     * @return the job, whose create was accepted
+     * @throws SealedJobFileException when a file does not hold together, or the body is another batch's
+     * @throws SealedCreateException when the create is not known to be accepted, or the client has another API key
+     * @throws SealedCryptoUnavailableException when this platform lacks what the job needs
+     * @throws IOException when the system cannot read or write the files, or the call was ended
+     */
+    public SealedBatchJob create(Path jobFile) throws IOException {
+        return create(StoredSealedBatch.builder().jobFile(jobFile).build());
+    }
+
+    /**
+     * Sends the stored body of a create again: see {@link #create(Path)}.
+     *
+     * @param batch the stored batch
+     * @return the job, whose create was accepted
+     * @throws SealedJobFileException when a file does not hold together, or the body is another batch's
+     * @throws SealedCreateException when the create is not known to be accepted, or the client has another API key
+     * @throws SealedCryptoUnavailableException when this platform lacks what the job needs
+     * @throws IOException when the system cannot read or write the files, or the call was ended
+     */
+    public SealedBatchJob create(StoredSealedBatch batch) throws IOException {
+        return new SealedBatchJob(runtime.create(batch.jobFile, batch.resultKey, batch.timeout));
     }
 
     /**

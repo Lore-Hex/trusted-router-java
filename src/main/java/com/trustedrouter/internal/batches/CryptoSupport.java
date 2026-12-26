@@ -44,7 +44,7 @@ final class CryptoSupport {
         }
     }
 
-    private static SealedCryptoUnavailableException unavailable(String name) {
+    static SealedCryptoUnavailableException unavailable(String name) {
         return new SealedCryptoUnavailableException(
                 "this Java platform has no " + name + ", which sealed batches need", "crypto_unavailable");
     }

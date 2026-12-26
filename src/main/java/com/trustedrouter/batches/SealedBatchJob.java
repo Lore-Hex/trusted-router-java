@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 /**
- * A sealed batch, by its job file. {@link Batches#open(java.nio.file.Path)} gives it.
+ * A sealed batch, by its job file. {@link Batches#create(NewSealedBatch)} and {@link Batches#open(Path)} give it.
  *
  * <p>Every call reads the job file again, and it keeps to its own batch: when the file holds another one
  * by now, the call ends with {@link SealedJobFileException}. Interrupting the thread ends a call at once,

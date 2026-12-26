@@ -199,14 +199,15 @@ class HpkeTest {
             }
         }
         assertThat(looked).isGreaterThan(100);
-        // The telemetry's jitter has a source of its own, which has nothing to do with sealing. The other two
-        // take a client's runtime, and one of those is made from the client's transport and nothing else.
+        // The telemetry's jitter has a source of its own, which has nothing to do with sealing. One of the others takes
+        // a client's runtime, which is made from the client's transport and nothing else. The last one takes a batch.
         assertThat(found).allMatch(member -> member.contains("TelemetryReporter$Builder.random(")
-                || member.endsWith("Batches(" + BatchRuntime.class.getName() + ")"));
+                || member.endsWith("Batches(" + BatchRuntime.class.getName() + ")")
+                || member.contains("BatchRuntime.create(" + NewBatch.class.getName() + ")"));
         assertThat(BatchRuntime.class.getConstructors()).hasSize(1);
         assertThat(BatchRuntime.class.getConstructors()[0].getParameterTypes()).containsExactly(Transport.class);
         assertThat(published().stream().filter(type -> type.getName().contains("internal.batches")))
-                .containsExactlyInAnyOrder(BatchRuntime.class, OpenBatch.class);
+                .containsExactlyInAnyOrder(BatchRuntime.class, OpenBatch.class, NewBatch.class, RequestItem.class);
         assertThat(OpenBatch.class.getConstructors()).isEmpty();
     }
 

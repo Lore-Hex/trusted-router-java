@@ -161,7 +161,7 @@ class StrictJsonTest {
     @Test
     void theSpellingIsThatOfTheOtherClients() throws Exception {
         JsonObject value = new JsonObject();
-        value.addProperty("text", "a\"\\/\b\f\n\r\t\u0001\u001f\u007f<>&'=\u00e9\u2028\ud83d\ude00\ud800x\udc00");
+        value.addProperty("text", "a\"\\/\b\f\n\r\t\u0001\u001f\u007f<>&'=\u00e9\u2028\ud83d\ude00");
         value.add("none", JsonNull.INSTANCE);
         value.addProperty("yes", true);
         JsonArray list = new JsonArray();
@@ -172,12 +172,14 @@ class StrictJsonTest {
         list.add(new JsonObject());
         value.add("list", list);
         assertThat(written(value)).isEqualTo("{\"text\":\"a\\\"\\\\/\\b\\f\\n\\r\\t\\u0001\\u001f\u007f<>&'=\u00e9\u2028"
-                + "\ud83d\ude00\\ud800x\\udc00\",\"none\":null,\"yes\":true,\"list\":[7,1.5,1E+3,[],{}]}");
+                + "\ud83d\ude00\",\"none\":null,\"yes\":true,\"list\":[7,1.5,1E+3,[],{}]}");
         assertThat(new String(JsonText.ascii(value), StandardCharsets.US_ASCII)).isEqualTo(
-                "{\"text\":\"a\\\"\\\\/\\b\\f\\n\\r\\t\\u0001\\u001f\\u007f<>&'=\\u00e9\\u2028\\ud83d\\ude00\\ud800x\\udc00\","
+                "{\"text\":\"a\\\"\\\\/\\b\\f\\n\\r\\t\\u0001\\u001f\\u007f<>&'=\\u00e9\\u2028\\ud83d\\ude00\","
                         + "\"none\":null,\"yes\":true,\"list\":[7,1.5,1E+3,[],{}]}");
-        assertThat(JsonText.quoted("a\"b")).isEqualTo("\"a\\\"b\"");
         assertThat(written(new JsonPrimitive("a"))).isEqualTo("\"a\"");
+        // Only the ASCII form has a spelling for half of a surrogate pair.
+        assertThat(new String(JsonText.ascii(new JsonPrimitive("\ud800x\udc00")), StandardCharsets.US_ASCII))
+                .isEqualTo("\"\\ud800x\\udc00\"");
     }
 
     @Test
@@ -194,8 +196,10 @@ class StrictJsonTest {
             @Override public double doubleValue() { return 1; }
             @Override public String toString() { return "1,\"more\":2"; }
         };
+        JsonObject named = new JsonObject();
+        named.addProperty("a\udc00", 1);
         for (JsonElement value : List.of(self, new JsonPrimitive(Double.NaN), new JsonPrimitive(Double.NEGATIVE_INFINITY),
-                new JsonPrimitive(odd))) {
+                new JsonPrimitive(odd), new JsonPrimitive("\ud800"), new JsonPrimitive("\ude00\ud83d"), named)) {
             assertThatThrownBy(() -> JsonText.utf8(value, 1 << 20)).isInstanceOfSatisfying(JsonText.Refused.class,
                     refused -> assertThat(refused.isTooLong()).isFalse()).hasMessage("not JSON");
         }
@@ -225,14 +229,16 @@ class StrictJsonTest {
 
         private String space() { return pick(List.of("", "", "", " ", "\n", "\t \r\n")); }
 
-        private String spell(String text) {
-            if (random.nextInt(3) > 0) { return JsonText.quoted(text); }
+        private String spell(String text) throws JsonText.Refused {
+            if (random.nextInt(3) > 0) {
+                return new String(JsonText.utf8(new JsonPrimitive(text), 1 << 20), StandardCharsets.UTF_8);
+            }
             StringBuilder out = new StringBuilder("\"");
             for (char c : text.toCharArray()) { out.append(String.format("\\u%04x", (int) c)); }
             return out.append('"').toString();
         }
 
-        private String value(int depth) {
+        private String value(int depth) throws JsonText.Refused {
             switch (random.nextInt(depth > 3 ? 5 : 8)) {
                 case 0: return pick(List.of("true", "false", "null"));
                 case 1: return spell(pick(NAMES));
@@ -248,7 +254,7 @@ class StrictJsonTest {
             }
         }
 
-        private String object(int depth) {
+        private String object(int depth) throws JsonText.Refused {
             Set<String> seen = new HashSet<>();
             List<String> parts = new ArrayList<>();
             for (int count = 1 + random.nextInt(4); count > 0; count--) {
@@ -261,7 +267,7 @@ class StrictJsonTest {
             return "{" + String.join(",", parts) + "}";
         }
 
-        private String next() {
+        private String next() throws JsonText.Refused {
             duplicate = false;
             members = new LinkedHashMap<>();
             return space() + value(0) + space();

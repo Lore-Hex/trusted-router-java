@@ -55,7 +55,10 @@ final class JsonText {
         this.limit = limit;
     }
 
-    /** The value in UTF-8, in at most {@code limit} bytes. */
+    /**
+     * The value in UTF-8, in at most {@code limit} bytes. UTF-8 has no half of a surrogate pair, so a text
+     * with one is refused.
+     */
     static byte[] utf8(JsonElement value, int limit) throws Refused {
         byte[] text = new JsonText(false, limit).written(value).getBytes(StandardCharsets.UTF_8);
         if (text.length > limit) { throw new Refused(true); }
@@ -65,13 +68,6 @@ final class JsonText {
     /** The value in ASCII: every character from U+007F on is an escape, in lower case. */
     static byte[] ascii(JsonElement value) throws Refused {
         return new JsonText(true, Integer.MAX_VALUE).written(value).getBytes(StandardCharsets.US_ASCII);
-    }
-
-    /** A string of JSON with its quotation marks. */
-    static String quoted(String text) {
-        JsonText writer = new JsonText(false, Integer.MAX_VALUE);
-        writer.quote(text);
-        return writer.out.toString();
     }
 
     private String written(JsonElement value) throws Refused {
@@ -136,18 +132,15 @@ final class JsonText {
 
     private void string(String text) throws Refused {
         if (text.length() > limit) { throw new Refused(true); }
-        quote(text);
-    }
-
-    /** Half a surrogate pair is an escape, so that what is written is always UTF-8. */
-    private void quote(String text) {
         out.append('"');
         for (int at = 0; at < text.length(); at++) {
             char c = text.charAt(at);
             int place = "\"\\\b\f\n\r\t".indexOf(c);
             if (place >= 0) {
                 out.append('\\').append("\"\\bfnrt".charAt(place));
-            } else if (c < 0x20 || (ascii ? c >= 0x7f : Bytes.isHalf(text, at))) {
+            } else if (!ascii && Bytes.isHalf(text, at)) {
+                throw new Refused(false);
+            } else if (c < 0x20 || (ascii && c >= 0x7f)) {
                 out.append("\\u").append(Character.forDigit(c >> 12, 16)).append(Character.forDigit(c >> 8 & 15, 16))
                         .append(Character.forDigit(c >> 4 & 15, 16)).append(Character.forDigit(c & 15, 16));
             } else {

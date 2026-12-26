@@ -2,8 +2,10 @@ package com.trustedrouter.internal.batches;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.trustedrouter.batches.BatchRequest;
 import com.trustedrouter.batches.Batches;
 import com.trustedrouter.batches.Batches.ExternalResultKey;
+import com.trustedrouter.batches.NewSealedBatch;
 import com.trustedrouter.batches.SealedBatchJob;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -14,7 +16,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/** A gateway, a client of it, a folder for its files, and a time of its own: a pause moves it at once, and is noted. */
+/**
+ * A gateway, a client of it that goes by a stand-in for the Sigstore library, a folder for its files, and a time of
+ * its own: a pause moves it at once, and is noted.
+ */
 final class World {
     static final String ENDPOINT = "/v1/chat/completions";
     static final String MODEL = "unit/model";
@@ -53,17 +58,57 @@ final class World {
     /** One job, with what its gateway holds of it. */
     record Given(SealedBatchJob job, StandInGateway.Job batch) {}
 
+    private static final Authority AUTHORITY = new Authority();
+    private static final byte[] LIST = new Holder().list();
+    private static final byte[] BUNDLE = Holder.json(AUTHORITY.bundle(LIST));
+
     final StandInGateway gateway = new StandInGateway();
     final Time time = new Time();
     final Path folder;
+    /** Production's check of the sealing key, on what this world's trust hosts and Google answer. */
+    RecipientChecker checker = new ProductionChecker(time, () -> this::evidence, () -> StandInSigstore.of(AUTHORITY), 30_000);
 
     World(Path folder) throws IOException {
         // Without links on the way, so that the paths in errors are the ones here.
         this.folder = folder.toRealPath();
     }
 
+    private byte[] evidence(String url, int limit) {
+        if (url.endsWith(ProductionChecker.LIST_PATH)) { return LIST; }
+        return url.endsWith(ProductionChecker.BUNDLE_PATH) ? BUNDLE : Holder.json(gateway.epoch.keySet());
+    }
+
     Batches batches() {
-        return new Batches(new BatchRuntime(time, gateway));
+        return new Batches(BatchRuntime.withoutProductionTrust(time, gateway, checker));
+    }
+
+    // --- creates --------------------------------------------------------------------------------------------------------
+
+    /** The requests of these JSON texts. */
+    static List<BatchRequest> requests(List<String> items) {
+        return items.stream().map(Vectors::parse)
+                .map(item -> BatchRequest.of(item.get("custom_id").getAsString(), item.getAsJsonObject("body"))).toList();
+    }
+
+    /** The three orders, with their job file at its usual name. */
+    NewSealedBatch.Builder orders() {
+        return NewSealedBatch.builder().endpoint(ENDPOINT).model(MODEL).requests(requests(ORDERS)).jobFile(file());
+    }
+
+    SealedBatchJob create(NewSealedBatch.Builder batch) throws IOException { return batches().create(batch.build()); }
+
+    SealedBatchJob create() throws IOException { return create(orders()); }
+
+    /** The stored body once more. */
+    SealedBatchJob again() throws IOException { return batches().create(file()); }
+
+    /** The bytes of the only create that has come, or of a later one. */
+    byte[] sent(int number) { return gateway.bodies.get(number); }
+
+    /** The batch that the gateway holds, which is the only one. */
+    StandInGateway.Job held() {
+        if (gateway.jobs.size() != 1) { throw new AssertionError(gateway.jobs.size() + " batches"); }
+        return gateway.jobs.values().iterator().next();
     }
 
     Path file() { return file("orders.sealed.json"); }
