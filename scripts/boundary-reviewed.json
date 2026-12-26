@@ -577,6 +577,24 @@
   },
   {
     "site": [
+      "src/main/java/com/trustedrouter/internal/batches/CustodyBundle.java",
+      "BroadCatch",
+      "} catch (Exception | LinkageError failed) {"
+    ],
+    "count": 1,
+    "reason": "Whatever the optional library throws, a class of its own that is missing included, the list is refused with one fixed text: an error of the library's can quote the bundle."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/CustodyBundle.java",
+      "InputLaundering",
+      "long time = at != null && LOG_TIME.matcher(at).matches() ? Long.parseLong(at) : Long.MAX_VALUE;"
+    ],
+    "count": 1,
+    "reason": "The pattern allows at most 16 digits."
+  },
+  {
+    "site": [
       "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
       "BroadCatch",
       "} catch (IOException | RuntimeException failed) {"
@@ -655,6 +673,15 @@
     ],
     "count": 1,
     "reason": "Follows isString."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/ProductionChecker.java",
+      "BroadCatch",
+      "} catch (Exception | LinkageError failed) {"
+    ],
+    "count": 1,
+    "reason": "An update of the Sigstore root that fails in any way counts as failed: the root in use stays, or the check refuses for want of one."
   },
   {
     "site": [

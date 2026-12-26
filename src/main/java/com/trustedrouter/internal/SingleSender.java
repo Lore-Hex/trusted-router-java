@@ -4,8 +4,8 @@ import com.trustedrouter.errors.InternalException;
 import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -203,25 +203,20 @@ public final class SingleSender {
         }
         Call call = client.newCall(message.anonymous ? requests.anonymousBatchRequest(url)
                 : requests.batchRequest(url, message.method, message.body, message.headers));
-        FutureTask<Reply> exchange = new FutureTask<>(() -> exchange(call, message));
-        Thread worker = new Thread(exchange, "trustedrouter-sealed-batch");
-        worker.setDaemon(true);
+        OwnThread<Reply> exchange = new OwnThread<>("trustedrouter-sealed-batch", () -> exchange(call, message));
         requireRunning();
-        Transport.CancellationToken cancellation = Transport.currentCancellation();
-        if (cancellation != null) { cancellation.attach(call); }
-        worker.start();
+        exchange.start();
         try {
-            Reply reply = exchange.get();
+            Reply reply = exchange.await(Long.MAX_VALUE);
             requireRunning();
             return reply;
-        } catch (InterruptedException interrupted) {
+        } catch (InternalException ended) {
             call.cancel();
-            Thread.currentThread().interrupt();
-            throw stopped(interrupted);
+            throw ended;
         } catch (ExecutionException failed) {
-            requireRunning();
-            if (failed.getCause() instanceof Error error) { throw error; }
             return Reply.none(kindOf(failed.getCause()));
+        } catch (TimeoutException late) {
+            return Reply.none(kindOf(late));
         }
     }
 
@@ -229,9 +224,11 @@ public final class SingleSender {
         try (Response response = call.execute()) {
             int status = response.code();
             int limit = status == 200 ? message.limit : message.otherLimit;
-            if (limit < 0) { return Reply.answer(status, null, new byte[0]); }
-            Double retryAfter = ErrorClassifier.retryAfterSeconds(response);
-            return Reply.answer(status, retryAfter, upTo(response.body().source(), limit));
+            byte[] body = limit < 0 ? new byte[0] : upTo(response.body().source(), limit);
+            // What comes after it is for nobody. A TLS connection that is closed in the usual way waits for a
+            // silent host's last word as long as for any other.
+            if (body.length > limit) { call.cancel(); }
+            return Reply.answer(status, limit < 0 ? null : ErrorClassifier.retryAfterSeconds(response), body);
         }
     }
 
@@ -287,7 +284,7 @@ public final class SingleSender {
         }
     }
 
-    private static InternalException stopped(Throwable cause) {
+    static InternalException stopped(Throwable cause) {
         return new InternalException(499, "TrustedRouter request cancelled", null, cause);
     }
 }

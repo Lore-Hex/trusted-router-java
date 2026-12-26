@@ -11,8 +11,10 @@ import java.io.InterruptedIOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.Call;
@@ -103,7 +105,7 @@ public final class Transport {
     /** Internal cancellation bridge used by the CompletableFuture facade. */
     public static final class CancellationToken {
         private final AtomicBoolean cancelled = new AtomicBoolean();
-        private final CountDownLatch stopped = new CountDownLatch(1);
+        private final CompletableFuture<Void> stopped = new CompletableFuture<>();
         private final AtomicReference<Call> call = new AtomicReference<Call>();
 
         /**
@@ -111,7 +113,7 @@ public final class Transport {
          */
         public void cancel() {
             cancelled.set(true);
-            stopped.countDown();
+            stopped.complete(null);
             Call active = call.get();
             if (active != null) {
                 active.cancel();
@@ -122,8 +124,16 @@ public final class Transport {
 
         /** Waits for this long, or until the token is cancelled, which it then says. */
         boolean awaitCancelled(long millis) throws InterruptedException {
-            return stopped.await(millis, TimeUnit.MILLISECONDS);
+            try {
+                stopped.get(millis, TimeUnit.MILLISECONDS);
+                return true;
+            } catch (TimeoutException | ExecutionException stillRunning) {
+                return false;
+            }
         }
+
+        /** Completes, with null, when the token is cancelled. */
+        CompletableFuture<Void> stopped() { return stopped; }
 
         void attach(Call value) {
             call.set(value);

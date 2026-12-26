@@ -30,6 +30,7 @@ import okio.Okio;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -217,6 +218,32 @@ class SingleSenderTest {
         assertThat(packed.size()).isLessThan(10_000);
         server.enqueue(new MockResponse().setBody(packed).setHeader("Content-Encoding", "gzip"));
         assertThat(text(sender(options()).send(read(1000)))).isEqualTo("x".repeat(1001));
+    }
+
+    @Test
+    @Timeout(20)
+    void anAnswerThatIsNotReadToItsEndHoldsNothingUp() throws Exception {
+        HeldCertificate certificate = new HeldCertificate.Builder().addSubjectAlternativeName("127.0.0.1").build();
+        HandshakeCertificates own = new HandshakeCertificates.Builder().heldCertificate(certificate)
+                .addTrustedCertificate(certificate.certificate()).build();
+        OkHttpClient client = new OkHttpClient.Builder()
+                .sslSocketFactory(own.sslSocketFactory(), own.trustManager()).build();
+        try (MockWebServer silent = new MockWebServer()) {
+            silent.useHttps(own.sslSocketFactory(), false);
+            silent.setProtocols(List.of(okhttp3.Protocol.HTTP_1_1));
+            silent.start();
+            SingleSender sender = sender(options().httpClient(client)
+                    .baseUrl("https://127.0.0.1:" + silent.getPort() + "/v1"));
+            // More is announced than ever comes, and the connection stays open.
+            MockResponse endless = new MockResponse().setBody("x".repeat(5000)).setHeader("Content-Length", 1 << 20);
+            silent.enqueue(endless.clone());
+            assertThat(sender.send(read(10)).body()).hasSize(11);
+            silent.enqueue(endless.clone().setResponseCode(503));
+            Reply unread = sender.send(Message.anonymousGet("/sealing-key", 10));
+            assertThat(unread.status()).isEqualTo(503);
+            assertThat(unread.body()).isEmpty();
+            assertThat(silent.getRequestCount()).isEqualTo(2);
+        }
     }
 
     @Test
