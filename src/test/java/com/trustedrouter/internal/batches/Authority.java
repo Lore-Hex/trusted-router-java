@@ -39,9 +39,15 @@ final class Authority {
         String identity = CustodyBundle.SIGNER;
         /** A second name in the certificate. */
         String alsoNamed;
+        /** What kind of name the identity is: a URI. */
+        int kind = 6;
         String issuer = CustodyBundle.ISSUER;
         /** Names the issuer in the newer extension, and there is then no older one. */
         boolean issuerAsDer;
+        /** What the older extension names beside the newer one. */
+        String alsoIssuedBy;
+        /** Names no issuer in either. */
+        boolean withoutIssuer;
         boolean brokenTimestamp;
         boolean withTimestamp = true;
         boolean brokenSignature;
@@ -173,16 +179,22 @@ final class Authority {
     /** A certificate that lasts a minute to each side of its time, with the certificate log's timestamp in it. */
     private Certificate signer(KeyPair pair, long at, Options options) {
         byte[] issuer = Vectors.utf8(options.issuer);
-        byte[] first = der(0x86, Vectors.utf8(options.identity));
+        byte[] first = der(0x80 | options.kind, Vectors.utf8(options.identity));
         List<byte[]> extensions = new ArrayList<>(List.of(
                 extension("2.5.29.19", true, sequence()),
                 extension("2.5.29.15", true, der(3, new byte[] {7, (byte) 0x80})),
                 extension("2.5.29.37", false, sequence(oid("1.3.6.1.5.5.7.3.3"))),
                 extension("2.5.29.35", false, sequence(der(0x80, caId))),
                 extension("2.5.29.17", true, options.alsoNamed == null ? sequence(first)
-                        : sequence(first, der(0x86, Vectors.utf8(options.alsoNamed)))),
-                options.issuerAsDer ? extension("1.3.6.1.4.1.57264.1.8", false, der(0x0c, issuer))
-                        : extension("1.3.6.1.4.1.57264.1.1", false, issuer)));
+                        : sequence(first, der(0x86, Vectors.utf8(options.alsoNamed))))));
+        if (options.issuerAsDer) {
+            extensions.add(extension("1.3.6.1.4.1.57264.1.8", false, der(0x0c, issuer)));
+            if (options.alsoIssuedBy != null) {
+                extensions.add(extension("1.3.6.1.4.1.57264.1.1", false, Vectors.utf8(options.alsoIssuedBy)));
+            }
+        } else if (!options.withoutIssuer) {
+            extensions.add(extension("1.3.6.1.4.1.57264.1.1", false, issuer));
+        }
         byte[] serial = serial();
         // The log signs the certificate as it is before its timestamps are added.
         Certificate before = certificate("", pair, at - 60, at + 60, serial, extensions);

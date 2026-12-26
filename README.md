@@ -522,8 +522,9 @@ offers no key to seal to just now, so try again later. Google's key set and the 
 connections of their own, which use no proxy and trust only the certificate authorities that came with
 the Java runtime (its `lib/security/cacerts`), whatever the process or your `OkHttpClient` is set to.
 The Sigstore library updates the Sigstore root from `tuf-repo-cdn.sigstore.dev`, at the first check and
-then at the first one after 12 hours, or after 10 minutes when an update failed. It brings no finished
-root along, so until one update has succeeded the check refuses (`sigstore_root_unavailable`).
+then at the first one after 12 hours. When a later update fails, the root in use stays, and the first
+check after 10 minutes tries again. The library brings no finished root along, so until a first update has
+succeeded each check tries one and, without it, refuses (`sigstore_root_unavailable`).
 
 Encrypted batches have these limits in this client:
 

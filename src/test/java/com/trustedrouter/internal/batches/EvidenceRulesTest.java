@@ -58,8 +58,14 @@ class EvidenceRulesTest {
     void onlyTheStatusesOfACreateCarryEvidence() throws Exception {
         assertThat(read(200, utf8(HANDED_ON)).kind).isEqualTo(Evidence.Kind.RECEIPT);
         assertThat(read(202, utf8(HANDED_ON)).kind).isEqualTo(Evidence.Kind.RECEIPT);
-        for (int status : new int[] {201, 204, 302, 401, 404, 429, 500, 0}) {
+        byte[] refusal = error("sealing_key_expired", "refusal", REFUSAL);
+        assertThat(read(409, refusal).kind).isEqualTo(Evidence.Kind.REFUSAL);
+        // Under any other status nothing counts, whoever signed it.
+        for (int code = 0; code < 1000; code++) {
+            int status = code;
+            if (List.of(200, 202, 400, 409).contains(status)) { continue; }
             refused("invalid_value", "carries evidence", "" + status, () -> read(status, utf8(HANDED_ON)));
+            refused("invalid_value", "carries evidence", "" + status, () -> read(status, refusal));
         }
         refused("refusal_answer", () -> read(409, error("sealing_key_unknown", "refusal", REFUSAL)));
         refused("invalid_value", "without a code", "", () -> read(400, utf8("{\"error\":{}}")));

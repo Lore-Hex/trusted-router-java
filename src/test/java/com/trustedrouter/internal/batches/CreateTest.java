@@ -25,6 +25,7 @@ import com.trustedrouter.batches.SealedBatchException;
 import com.trustedrouter.batches.SealedBatchException.SealingKeyException;
 import com.trustedrouter.batches.SealedBatchJob;
 import com.trustedrouter.batches.SealedBatchState;
+import com.trustedrouter.batches.SealedCryptoUnavailableException;
 import com.trustedrouter.batches.SealedFormatException;
 import com.trustedrouter.batches.SealedJobFileException;
 import com.trustedrouter.batches.StoredSealedBatch;
@@ -37,6 +38,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.Provider;
+import java.security.Security;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -247,6 +251,22 @@ class CreateTest {
         assertThat(gateway.asked).isEmpty();
     }
 
+    /** What was verified goes into the job file, which is opened again before it is written. */
+    @Test
+    void aJobFileThatWouldNotOpenAgainIsNotWritten() {
+        byte[] another = new Holder().document(Holder.AS_IT_IS, new Holder().list());
+        world.checker = new Around() {
+            @Override
+            public CheckedRecipient check(byte[] answer, long now, List<Suite> suites) throws IOException {
+                CheckedRecipient key = own.check(answer, now, suites);
+                SealingEvidence checked = key.evidence();
+                return new CheckedRecipient(key.choice(), key.imageDigest(), new SealingEvidence(another, checked.attestation,
+                        checked.custodyList, checked.custodyBundle), key.freshness());
+            }
+        };
+        nothingMade(SealedJobFileException.class, "job_file_mismatch", "the job file would not reopen", world.orders());
+    }
+
     /** The token's hour goes by between the check and the decision, and then the key is there no more in time. */
     @Test
     void whenTheEvidenceHasGoneStaleAtTheDecisionTheKeyIsCheckedOnceMore() {
@@ -305,6 +325,26 @@ class CreateTest {
         nothingMade(SealingKeyException.class, "custody_list_conflict", "", world.orders());
         assertThat(decisions).hasValue(1);
         assertThat(gateway.asked).containsExactly(KEY);
+    }
+
+    /** Without the curves every sealed call ends at once. It does not even look at the files. */
+    @Test
+    void aPlatformThatLacksAnAlgorithmIsNamedBeforeAnythingElseIsDone() throws Exception {
+        Files.writeString(world.file(), "mine");
+        Provider curves = KeyFactory.getInstance("Ed25519").getProvider();
+        int place = Arrays.asList(Security.getProviders()).indexOf(curves) + 1;
+        Security.removeProvider(curves.getName());
+        try {
+            for (ThrowingCallable call : List.<ThrowingCallable>of(world::create, world::again,
+                    () -> world.batches().open(world.file()))) {
+                SealedBatchException error = refused("crypto_unavailable", "this Java platform has no ", "", call);
+                assertThat(error).isInstanceOf(SealedCryptoUnavailableException.class);
+            }
+        } finally {
+            Security.insertProviderAt(curves, place);
+        }
+        assertThat(gateway.asked).isEmpty();
+        assertThat(string(read(world.file()))).isEqualTo("mine");
     }
 
     // --- what cannot be sealed ------------------------------------------------------------------------------------------
@@ -391,6 +431,16 @@ class CreateTest {
                     text + row.fitting + " of the " + row.requests.size() + " requests fit", world.orders().requests(row.requests));
         }
         assertThat(gateway.asked).isEmpty();
+    }
+
+    @Test
+    void requestsThatTogetherAreTooLongAreOnlyCounted() throws Exception {
+        RequestItem item = new RequestItem("a", body("text", new JsonPrimitive("x".repeat(4 * 1024 * 1024))));
+        assertThat(new JobCreator.Requests(List.of(item, item)).texts).containsExactly(item.text, item.text);
+        JobCreator.Requests over = new JobCreator.Requests(Collections.nCopies(400, item));
+        assertThat(over.texts).isEmpty();
+        assertThat(over.count()).isEqualTo(400);
+        assertThat(over.sizes()).hasSize(400).containsOnly(item.text.length);
     }
 
     /** One byte less, and it goes. */

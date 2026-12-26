@@ -7,6 +7,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import okhttp3.Call;
+import okhttp3.CookieJar;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Response;
@@ -168,8 +169,10 @@ public final class SingleSender {
     SingleSender(RequestFactory requests, String baseUrl, String apiKey) {
         this.requests = requests;
         // The option's time is for a whole call. A create of 10 MiB or a long read needs more, and one that
-        // was cut short might have arrived all the same.
+        // was cut short might have arrived all the same. A caller's cookie jar gives these requests nothing,
+        // and keeps nothing of their answers.
         this.client = requests.client().newBuilder()
+                .cookieJar(CookieJar.NO_COOKIES)
                 .callTimeout(0L, TimeUnit.SECONDS)
                 .readTimeout(SILENCE_SECONDS, TimeUnit.SECONDS)
                 .writeTimeout(SILENCE_SECONDS, TimeUnit.SECONDS)
@@ -207,9 +210,7 @@ public final class SingleSender {
         requireRunning();
         exchange.start();
         try {
-            Reply reply = exchange.await(Long.MAX_VALUE);
-            requireRunning();
-            return reply;
+            return exchange.await(Long.MAX_VALUE);
         } catch (InternalException ended) {
             call.cancel();
             throw ended;

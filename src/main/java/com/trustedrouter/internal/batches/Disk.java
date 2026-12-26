@@ -33,7 +33,10 @@ import java.util.Set;
 class Disk {
     static final Disk SYSTEM = new Disk();
     private static final SecureRandom NAMES = new SecureRandom();
-    /** What systems answer that cannot sync a folder. Java gives their words and no numbers. */
+    /**
+     * What systems answer that cannot sync a folder. Java gives their words and no numbers, so where a system
+     * says it in another language than English a create refuses, and sends nothing.
+     */
     private static final Set<String> NO_FOLDER_SYNC = Set.of("Bad file descriptor", "Invalid argument",
             "Is a directory", "Function not implemented", "Not supported", "Operation not supported",
             "Operation not supported on socket", "Inappropriate ioctl for device");

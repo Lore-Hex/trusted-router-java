@@ -9,6 +9,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -75,16 +76,18 @@ class OwnThreadTest {
     /** Waits on a thread of its own, which is ended once it waits, and gives what came out. */
     private static Throwable endedBy(Transport.CancellationToken token, OwnThread<?> work) throws Exception {
         AtomicReference<Throwable> thrown = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
         Thread caller = new Thread(() -> {
             Transport.bindCancellation(token);
             thrown.set(catchThrowable(() -> work.await(Long.MAX_VALUE)));
-            assertThat(Thread.currentThread().isInterrupted()).isEqualTo(token == null);
+            interrupted.set(Thread.currentThread().isInterrupted());
         });
         caller.start();
         while (caller.getState() != Thread.State.TIMED_WAITING) { Thread.sleep(1); }
         if (token == null) { caller.interrupt(); } else { token.cancel(); }
         caller.join(LONG);
         assertThat(caller.isAlive()).isFalse();
+        assertThat(interrupted.get()).isEqualTo(token == null);
         return thrown.get();
     }
 
@@ -97,6 +100,20 @@ class OwnThreadTest {
             release.countDown();
             assertThat(work.await(LONG)).isEqualTo("late");
         }
+    }
+
+    @Test
+    void aCallThatWasEndedGetsNothingOfWorkThatIsOver() throws Exception {
+        OwnThread<String> work = begun(() -> "made");
+        assertThat(work.await(LONG)).isEqualTo("made");
+        Thread.currentThread().interrupt();
+        Throwable interrupted = catchThrowable(() -> work.await(LONG));
+        assertThat(Thread.interrupted()).isTrue();
+        cancelled(interrupted);
+        Transport.CancellationToken token = new Transport.CancellationToken();
+        token.cancel();
+        Transport.bindCancellation(token);
+        cancelled(catchThrowable(() -> work.await(LONG)));
     }
 
     @Test

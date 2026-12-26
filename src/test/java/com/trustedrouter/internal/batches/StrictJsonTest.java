@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /** The strict reader and the writer of JSON, on odd input of every kind. */
@@ -215,6 +216,21 @@ class StrictJsonTest {
                     refused -> assertThat(refused.isTooLong()).isTrue());
         }
         assertThat(JsonText.utf8(new JsonPrimitive("a".repeat(1098)), 1100)).hasSize(1100);
+        // The length of a text is looked at before the text itself.
+        assertThatThrownBy(() -> JsonText.utf8(new JsonPrimitive("a".repeat(1101) + "\ud800"), 1100)).hasMessage("too long");
+        // Nothing is looked at that comes after the last byte that fits.
+        AtomicInteger asked = new AtomicInteger();
+        many.add(new JsonPrimitive(new Number() {
+            private static final long serialVersionUID = 1L;
+            @Override public int intValue() { return 1; }
+            @Override public long longValue() { return 1; }
+            @Override public float floatValue() { return 1; }
+            @Override public double doubleValue() { return 1; }
+            @Override public String toString() { return "" + asked.incrementAndGet(); }
+        }));
+        assertThatThrownBy(() -> JsonText.utf8(many, 1050)).isInstanceOf(JsonText.Refused.class);
+        assertThat(asked).hasValue(0);
+        assertThat(JsonText.utf8(many, 1200)).hasSize(1103);
     }
 
     // --- texts made at random, each with its facts known from how it was made --------------------------

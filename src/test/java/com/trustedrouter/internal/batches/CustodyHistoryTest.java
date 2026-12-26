@@ -231,6 +231,8 @@ class CustodyHistoryTest {
                 v -> v.identity = signer.replace("github.com", "githubxcom"), AS_IT_IS);
         unsigned("a name that starts with the signer's", v -> v.identity = signer + "-2", AS_IT_IS);
         unsigned("a second name", v -> v.alsoNamed = "https://test.invalid", AS_IT_IS);
+        // The same text as another kind of name: an e-mail address, or a host's.
+        for (int kind : new int[] {1, 2}) { unsigned("a name of the kind " + kind, v -> v.kind = kind, AS_IT_IS); }
         check(history(), pair(list, v -> v.identity = signer, AS_IT_IS));
     }
 
@@ -244,6 +246,17 @@ class CustodyHistoryTest {
             }, AS_IT_IS);
             check(history(), pair(list, v -> v.issuerAsDer = asDer, AS_IT_IS));
         }
+        unsigned("no issuer", v -> v.withoutIssuer = true, AS_IT_IS);
+        // Where a certificate has both extensions, the newer one says who it is.
+        unsigned("the issuer in the older one alone", v -> {
+            v.issuer = issuer + "/";
+            v.issuerAsDer = true;
+            v.alsoIssuedBy = issuer;
+        }, AS_IT_IS);
+        check(history(), pair(list, v -> {
+            v.issuerAsDer = true;
+            v.alsoIssuedBy = issuer + "/";
+        }, AS_IT_IS));
     }
 
     @Test
@@ -409,6 +422,18 @@ class CustodyHistoryTest {
         history.use(StandInSigstore.rootOf(authority));
         assertThat(refusedAt(4, "custody_signature_invalid", "a new root", () -> check(history, unsigned)))
                 .hasMessageEndingWith("could not be verified");
+        // It is the root that this check went by, whatever comes of another check's update meanwhile.
+        Sigstore.Root verifying = StandInSigstore.rootOf(authority);
+        for (boolean isFallback : new boolean[] {true, false}) {
+            CustodyHistory shared = new CustodyHistory();
+            shared.use((bundle, sha256) -> {
+                if (isFallback) { shared.use(verifying); } else { shared.updateFailed(); }
+                return verifying.verify(bundle, sha256);
+            });
+            if (isFallback) { shared.updateFailed(); }
+            assertThat(refusedAt(4, "custody_signature_invalid", "an update meanwhile", () -> check(shared, unsigned)))
+                    .hasMessageEndingWith("could not be verified" + (isFallback ? note : ""));
+        }
     }
 
     @Test

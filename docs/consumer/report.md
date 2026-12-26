@@ -12,6 +12,8 @@ These are complete, sorted ZIP member lists (files only), captured from the Vann
 | Sources JAR | 100 | 102 | [before-sources.txt](before-sources.txt) | [after-sources.txt](after-sources.txt) |
 | Javadoc JAR | 189 | 191 | [before-javadoc.txt](before-javadoc.txt) | [after-javadoc.txt](after-javadoc.txt) |
 
+The numbers are those of that change. The after listings follow the archives: a change that adds a class writes them again.
+
 Each archive adds exactly `META-INF/LICENSE` and `META-INF/README.md`. The binary contains SDK classes, the module manifest and required consumer ProGuard rules. Sources contain SDK Java sources and the consumer rules. Javadoc contains generated API documentation and its supporting assets. No project tests, fixtures, build/CI scripts or scratch projects ship. Generated Javadoc browser JavaScript is retained as part of the documentation.
 
 The baseline command was `./gradlew publishToMavenLocal -Dmaven.repo.local=/tmp/java2-before-repo --console=plain`. It built all three archives and the POM, then failed at signing because no signing key was configured. The before listings and [before.pom](before.pom) were captured from those build outputs. The new explicit `-PlocalPublication` option permits unsigned local verification. Release publication without this option still requires signing.

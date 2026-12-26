@@ -16,6 +16,7 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -146,6 +147,35 @@ class JobFilesTest {
         refused("job_file_invalid", "would not reopen", "",
                 () -> FILES.update(place, job.view.batchId, current -> current.refused(null)));
         assertThat(names()).containsExactly("orders.sealed.json");
+    }
+
+    @Test
+    void aJobFileIsSyncedBeforeItTakesTheOldOnesPlaceAndItsFolderAfterwards() throws Exception {
+        JobPlace place = JobPlace.of(file);
+        FILES.writeNew(place, job.checkedBytes());
+        List<String> steps = new ArrayList<>();
+        JobFiles files = new JobFiles(new Disk() {
+            @Override
+            void sync(FileChannel channel) throws IOException {
+                steps.add("the file is synced");
+                super.sync(channel);
+            }
+
+            @Override
+            void move(Path from, Path to) throws IOException {
+                steps.add("it takes its place");
+                super.move(from, to);
+            }
+
+            @Override
+            IOException syncFolder(Path changed) {
+                steps.add("the folder of " + changed.getFileName() + " is synced");
+                return super.syncFolder(changed);
+            }
+        });
+        files.update(place, job.view.batchId, current -> current.accepted(null));
+        assertThat(steps).containsExactly("the file is synced", "it takes its place",
+                "the folder of orders.sealed.json is synced");
     }
 
     @Test

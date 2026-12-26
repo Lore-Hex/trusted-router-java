@@ -8,6 +8,9 @@ import com.trustedrouter.errors.InternalException;
 import com.trustedrouter.internal.SingleSender.Message;
 import com.trustedrouter.internal.SingleSender.Reply;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -16,7 +19,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import okhttp3.Call;
+import okhttp3.Cookie;
+import okhttp3.CookieJar;
+import okhttp3.EventListener;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -25,6 +35,7 @@ import okhttp3.mockwebserver.SocketPolicy;
 import okhttp3.tls.HandshakeCertificates;
 import okhttp3.tls.HeldCertificate;
 import okio.Buffer;
+import okio.BufferedSource;
 import okio.GzipSink;
 import okio.Okio;
 import org.junit.jupiter.api.AfterEach;
@@ -69,7 +80,11 @@ class SingleSenderTest {
     @Test
     void aCreateGoesByteForByteWithTheClientsOwnKey() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(202).setBody("taken"));
-        SingleSender sender = sender(options().workspaceId("unit-workspace").header("X-Unit", "kept")
+        List<String> built = Collections.synchronizedList(new ArrayList<>());
+        SingleSender sender = sender(options().httpClient(new OkHttpClient.Builder().addInterceptor(chain -> {
+            built.add(chain.request().headers().names().toString());
+            return chain.proceed(chain.request());
+        }).build()).workspaceId("unit-workspace").header("X-Unit", "kept")
                 .header("authorization", "Bearer another").header("X-Api-Key", "another")
                 .header("X-Tr-Client", "unit").header("Accept-Encoding", "br").header("Content-Type", "text/plain"));
         String body = "{\"b\": 1, \"a\":\"caf\u00e9\"}";
@@ -85,6 +100,8 @@ class SingleSenderTest {
         assertThat(request.getHeaders().values("Authorization")).containsExactly("Bearer unit-caller");
         assertThat(request.getHeader("X-Api-Key")).isNull();
         assertThat(request.getHeader("x-tr-client")).isNull();
+        // Not even an interceptor of the caller's sees one. It sees the client's own headers.
+        assertThat(built).hasSize(1).allMatch(names -> names.contains("X-Unit") && !names.contains("X-Tr-Client"));
         assertThat(request.getHeader("X-Unit")).isEqualTo("kept");
         assertThat(request.getHeader("X-TrustedRouter-Workspace")).isEqualTo("unit-workspace");
         assertThat(request.getHeader("Accept-Encoding")).isEqualTo("gzip");
@@ -116,6 +133,28 @@ class SingleSenderTest {
     }
 
     @Test
+    void theCookieJarOfACallersClientGivesNothingAndKeepsNothing() throws Exception {
+        List<String> asked = Collections.synchronizedList(new ArrayList<>());
+        CookieJar jar = new CookieJar() {
+            @Override
+            public List<Cookie> loadForRequest(HttpUrl url) {
+                asked.add("gives for " + url.encodedPath());
+                return List.of(new Cookie.Builder().name("a").value("b").domain(url.host()).build());
+            }
+
+            @Override
+            public void saveFromResponse(HttpUrl url, List<Cookie> cookies) { asked.add("keeps of " + url.encodedPath()); }
+        };
+        SingleSender sender = sender(options().httpClient(new OkHttpClient.Builder().cookieJar(jar).build()));
+        for (Message message : List.of(Message.anonymousGet("/sealing-key", 10), create("{}"), read(10))) {
+            server.enqueue(new MockResponse().setHeader("Set-Cookie", "c=d"));
+            assertThat(sender.send(message).status()).isEqualTo(200);
+            assertThat(server.takeRequest().getHeader("Cookie")).isNull();
+        }
+        assertThat(asked).isEmpty();
+    }
+
+    @Test
     void thePathIsUnderTheHostsRootWithWhateverIsInFrontOfV1() throws Exception {
         for (String[] base : new String[][] {{"/v1", ""}, {"/v1/", ""}, {"/proxy/v1", "/proxy"}, {"/proxy", "/proxy"}}) {
             server.enqueue(new MockResponse());
@@ -127,6 +166,7 @@ class SingleSenderTest {
     @Test
     void aUrlThatNamesAnotherUserIsNotAsked() throws Exception {
         String base = "http://unit:" + "word@" + server.getHostName() + ":" + server.getPort() + "/v1";
+        server.enqueue(new MockResponse());
         Reply reply = sender(options().baseUrl(base)).send(create("{}"));
         assertThat(reply.isAnswer()).isFalse();
         assertThat(reply.failure()).isEqualTo("a URL with user information");
@@ -200,8 +240,12 @@ class SingleSenderTest {
 
     @Test
     void theClientsOwnTimeForACallDoesNotCutAnExchangeShort() throws Exception {
-        server.enqueue(new MockResponse().setBody("slow").setHeadersDelay(600, TimeUnit.MILLISECONDS));
-        assertThat(text(sender(options().timeoutMillis(50)).send(create("{}")))).isEqualTo("slow");
+        OkHttpClient own = new OkHttpClient.Builder().callTimeout(50, TimeUnit.MILLISECONDS).build();
+        OkHttpClient impatient = new OkHttpClient.Builder().readTimeout(50, TimeUnit.MILLISECONDS).build();
+        for (OkHttpClient client : List.of(own, impatient)) {
+            server.enqueue(new MockResponse().setBody("slow").setHeadersDelay(600, TimeUnit.MILLISECONDS));
+            assertThat(text(sender(options().timeoutMillis(50).httpClient(client)).send(create("{}")))).isEqualTo("slow");
+        }
     }
 
     // --- the answer ---------------------------------------------------------------------------------------------------------
@@ -220,6 +264,7 @@ class SingleSenderTest {
         assertThat(text(sender(options()).send(read(1000)))).isEqualTo("x".repeat(1001));
     }
 
+    /** The host announces more than it ever sends, and says nothing more: not even that it saw the end of the connection. */
     @Test
     @Timeout(20)
     void anAnswerThatIsNotReadToItsEndHoldsNothingUp() throws Exception {
@@ -228,21 +273,34 @@ class SingleSenderTest {
                 .addTrustedCertificate(certificate.certificate()).build();
         OkHttpClient client = new OkHttpClient.Builder()
                 .sslSocketFactory(own.sslSocketFactory(), own.trustManager()).build();
-        try (MockWebServer silent = new MockWebServer()) {
-            silent.useHttps(own.sslSocketFactory(), false);
-            silent.setProtocols(List.of(okhttp3.Protocol.HTTP_1_1));
-            silent.start();
+        List<Socket> held = Collections.synchronizedList(new ArrayList<>());
+        try (ServerSocket silent = own.sslContext().getServerSocketFactory()
+                .createServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            Thread host = new Thread(() -> {
+                try {
+                    for (String status : List.of("200 OK", "503 Unavailable")) {
+                        Socket socket = silent.accept();
+                        held.add(socket);
+                        BufferedSource request = Okio.buffer(Okio.source(socket));
+                        while (!request.readUtf8LineStrict().isEmpty()) { Thread.onSpinWait(); }
+                        socket.getOutputStream().write(utf8("HTTP/1.1 " + status + "\r\nContent-Length: 1048576\r\n\r\n"
+                                + "x".repeat(5000)));
+                    }
+                } catch (IOException over) {
+                    held.clear();
+                }
+            });
+            host.start();
             SingleSender sender = sender(options().httpClient(client)
-                    .baseUrl("https://127.0.0.1:" + silent.getPort() + "/v1"));
-            // More is announced than ever comes, and the connection stays open.
-            MockResponse endless = new MockResponse().setBody("x".repeat(5000)).setHeader("Content-Length", 1 << 20);
-            silent.enqueue(endless.clone());
+                    .baseUrl("https://127.0.0.1:" + silent.getLocalPort() + "/v1"));
             assertThat(sender.send(read(10)).body()).hasSize(11);
-            silent.enqueue(endless.clone().setResponseCode(503));
             Reply unread = sender.send(Message.anonymousGet("/sealing-key", 10));
             assertThat(unread.status()).isEqualTo(503);
             assertThat(unread.body()).isEmpty();
-            assertThat(silent.getRequestCount()).isEqualTo(2);
+            host.join();
+            assertThat(held).hasSize(2);
+        } finally {
+            for (Socket socket : held) { socket.close(); }
         }
     }
 
@@ -274,18 +332,26 @@ class SingleSenderTest {
     /** Runs a call on a thread of its own, ends it once the server has its request, and gives what it threw. */
     private Throwable endedBy(Transport.CancellationToken token) throws Exception {
         server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
-        SingleSender sender = sender(options());
+        AtomicInteger given = new AtomicInteger();
+        SingleSender sender = sender(options().httpClient(new OkHttpClient.Builder().eventListener(new EventListener() {
+            @Override
+            public void canceled(Call call) { given.incrementAndGet(); }
+        }).build()));
         AtomicReference<Throwable> thrown = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
         Thread caller = new Thread(() -> {
             if (token != null) { Transport.bindCancellation(token); }
             thrown.set(catchThrowable(() -> sender.send(create("{}"))));
-            assertThat(Thread.currentThread().isInterrupted()).isEqualTo(token == null);
+            interrupted.set(Thread.currentThread().isInterrupted());
         });
         caller.start();
         assertThat(server.takeRequest(20, TimeUnit.SECONDS)).isNotNull();
         if (token == null) { caller.interrupt(); } else { token.cancel(); }
         caller.join(20_000);
         assertThat(caller.isAlive()).isFalse();
+        assertThat(interrupted.get()).isEqualTo(token == null);
+        // Its connection is closed, and does not wait for an answer that is for nobody.
+        assertThat(given).hasValue(1);
         return thrown.get();
     }
 
@@ -298,7 +364,11 @@ class SingleSenderTest {
 
     @Test
     void nothingGoesOutAfterTheCallWasEnded() throws Exception {
-        SingleSender sender = sender(options());
+        AtomicInteger begun = new AtomicInteger();
+        SingleSender sender = sender(options().httpClient(new OkHttpClient.Builder().addInterceptor(chain -> {
+            begun.incrementAndGet();
+            return chain.proceed(chain.request());
+        }).build()));
         Thread.currentThread().interrupt();
         Throwable interrupted = catchThrowable(() -> sender.send(create("{}")));
         assertThat(Thread.interrupted()).isTrue();
@@ -311,6 +381,11 @@ class SingleSenderTest {
         } finally {
             Transport.clearCancellation();
         }
+        // No exchange has even begun: none is on its way, and none was.
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (thread.getName().equals("trustedrouter-sealed-batch")) { thread.join(20_000); }
+        }
+        assertThat(begun).hasValue(0);
         assertThat(server.getRequestCount()).isZero();
     }
 

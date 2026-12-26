@@ -6,7 +6,6 @@ import com.trustedrouter.batches.SealedFormatException;
 import com.trustedrouter.batches.SealedJobFileException;
 import com.trustedrouter.internal.SingleSender.Reply;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
@@ -40,8 +39,8 @@ final class JobCreator {
     // --- what is sealed ---------------------------------------------------------------------------------------------
 
     /** The requests in the form that is sealed, in their order. */
-    private static final class Requests {
-        private final List<byte[]> texts = new ArrayList<>();
+    static final class Requests {
+        final List<byte[]> texts = new ArrayList<>();
         private final List<Integer> sizes = new ArrayList<>();
         private final List<String> customIds = new ArrayList<>();
         private long held;
@@ -252,11 +251,11 @@ final class JobCreator {
         return sender.send(place, job, stored, batch.resultKey, allowed, true);
     }
 
-    /** A new batch takes no name that anything has, nor one that a link leads away from. */
+    /** A new batch takes no name that anything has, and a link has its name wherever it leads. */
     private void requireFree(Path taken, JobPlace place, String shown) throws SealedJobFileException {
-        if (!Files.exists(taken)) { return; }
         Disk.Info info = folder.look(taken);
-        if (info != null && info.isRegular() && info.size() == 0) { throw JobFiles.empty(taken, place); }
+        if (info == null) { return; }
+        if (info.isRegular() && info.size() == 0) { throw JobFiles.empty(taken, place); }
         throw new SealedJobFileException(taken.getFileName() + " exists already; a new batch needs new files (to send a "
                 + "stored body again, pass the job file alone)", "job_file_exists", shown);
     }

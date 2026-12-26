@@ -106,7 +106,25 @@ class CreateFilesTest {
             assertThat(Files.isSymbolicLink(name)).isTrue();
             Files.delete(name);
         }
-        assertThat(gateway.asked).doesNotContain(CREATE);
+        assertThat(gateway.asked).isEmpty();
+    }
+
+    /** The system reports a failure, and did what it was asked to. */
+    @Test
+    void aJobFileThatHasItsNameAfterAFailureKeepsItsBody() throws Exception {
+        world.time.disk = new Disk() {
+            @Override
+            void link(Path name, Path existing) throws IOException {
+                super.link(name, existing);
+                if (name.equals(world.file())) { throw new FileSystemException(name.toString(), null, "Input/output error"); }
+            }
+        };
+        refusedAt(world.file(), "job_file_exists", world::create);
+        assertThat(world.names()).containsExactly("orders.sealed.body", "orders.sealed.json");
+        assertThat(gateway.asked).containsExactly(KEY);
+        world.time.disk = SYSTEM;
+        assertThat(world.again().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(gateway.jobs).hasSize(1);
     }
 
     // --- where the files are --------------------------------------------------------------------------------------------

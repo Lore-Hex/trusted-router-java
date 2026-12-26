@@ -67,8 +67,8 @@ final class CustodyHistory {
     }
 
     /** What a refusal adds when a signature did not verify under a root that is a fallback. It names no cause. */
-    private synchronized String rootNote() {
-        return root.updateFailed()
+    private static String rootNote(Root under) {
+        return under.updateFailed()
                 ? ". The Sigstore root could not be updated: the root in use may be outdated" : "";
     }
 
@@ -134,7 +134,7 @@ final class CustodyHistory {
         }
         if (best != null) { return new Selection(best, from, List.copyOf(standing)); }
         if (!unsigned) { throw failure; }
-        throw new SealingKeyException(failure.getMessage() + rootNote(), failure.getReason(), failure.getStep());
+        throw new SealingKeyException(failure.getMessage() + rootNote(under), failure.getReason(), failure.getStep());
     }
 
     /** The list's log time, once its bundle verified for its exact bytes. */

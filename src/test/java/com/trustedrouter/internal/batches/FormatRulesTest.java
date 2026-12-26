@@ -14,6 +14,8 @@ import com.google.gson.JsonPrimitive;
 import com.trustedrouter.batches.SealedBatchException;
 import com.trustedrouter.batches.SealedCheckException;
 import com.trustedrouter.batches.SealedFormatException;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -72,6 +74,15 @@ class FormatRulesTest {
     }
 
     @Test
+    void aRunIsNamedByTwoNumbersOf64Bits() throws Exception {
+        String most = "9223372036854775807";
+        String more = "9223372036854775808";
+        oneForm(value -> Values.run(value, "run", false), List.of("0-1", "1-12", most + "-" + most),
+                List.of("", "1", "1-0", "01-1", "1-01", "-1-1", "1-1-1", "a-1", more + "-1", "1-" + more, "1-1" + "0".repeat(19)));
+        assertThat(Values.run("", "run", true)).isEmpty();
+    }
+
+    @Test
     void base64OfAFormatIsNotEmpty() throws Exception {
         assertThat(Values.decode("YQ==", "bytes")).containsExactly('a');
         for (String value : List.of("", "YQ", "YR==", "YQ==\n", "-_-_")) {
@@ -117,6 +128,7 @@ class FormatRulesTest {
         cases.put("must be a list", new JsonObject());
         cases.put("kept entry", number);
         cases.put("run name", keptList(null, "0-2"));
+        cases.put("kept run is not a well-formed run name", keptList("", "0-2"));
         cases.put("beyond count", keptList("1-1", "0-3"));
         cases.put("twice", keptList("1-1", "0-1", "2-1", "1-2"));
         cases.put("every index", keptList("1-1", "0-1"));
@@ -228,6 +240,7 @@ class FormatRulesTest {
         JsonObject summary = sample("final summary");
         JsonObject seal = sample("seal block of a create");
         JsonObject answer = sample("answer as returned");
+        JsonObject detail = sample("sealed detail of a validation error");
         long finalized = summary.get("finalized_at").getAsLong();
         JsonObject otherKey = seal.getAsJsonObject("result_key").deepCopy();
         otherKey.addProperty("public_key", Bytes.base64(new byte[1216]));
@@ -252,6 +265,8 @@ class FormatRulesTest {
                 new Row("public_key does not have", Schema.SEAL_BLOCK, changed(seal, v -> v.add("result_key", otherKey))),
                 new Row("count must be an integer from 1", Schema.SEAL_BLOCK, changed(seal, v -> v.addProperty("count", 0))),
                 new Row("suite", Schema.SEAL_BLOCK, changed(seal, v -> v.addProperty("suite", "other"))),
+                new Row("wrong length", Schema.SEALED_DETAIL,
+                        changed(detail, v -> v.addProperty("ciphertext", Bytes.base64(new byte[16])))),
                 new Row("wrong length", Schema.RETURNED_ANSWER,
                         changed(answer, v -> v.addProperty("enc", Bytes.base64(new byte[33])))),
                 new Row("wrong length", Schema.RETURNED_ANSWER,
@@ -281,6 +296,7 @@ class FormatRulesTest {
         refused("invalid_fields", () -> Schema.FINAL_SUMMARY.read(latin1(text.replace("\"v\":1", "\"v\":1,\"w\":1"))));
         refused("invalid_fields", () -> Schema.FINAL_SUMMARY.read(latin1(text.replace("\"v\":1,", ""))));
         refused("invalid_value", "must be an object", "", () -> Schema.FINAL_SUMMARY.read(latin1("[]")));
+        refused("too_large", () -> Schema.FINAL_SUMMARY.read(new byte[Schema.MAX_SUMMARY_BYTES + 1]));
         for (List<String> change : List.of(List.of("\"v\":1", "\"v\":1.0"), List.of("\"v\":1", "\"v\":1e0"),
                 List.of("\"failed\":1", "\"failed\":-0"), List.of(",", ", "), List.of("completed", "\\u0063ompleted"),
                 List.of("\"completed\":", "\"\\u0063ompleted\":"))) {
@@ -297,6 +313,47 @@ class FormatRulesTest {
         detail.addProperty("ciphertext", Bytes.base64(new byte[13 * 1024]));
         refused("too_large", () -> Schema.SEALED_DETAIL.rebuild(detail));
         assertThat(Schema.SEALED_DETAIL.rebuildFields(detail)).hasSizeGreaterThan(Schema.MAX_DETAIL_BYTES);
+    }
+
+    /** Written here once more, field by field. That it is what the other clients write is shown by the shared vectors. */
+    private static byte[] fields(String label, byte[]... fields) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        out.write(utf8("trustedrouter-sealed-v1/batch-" + label));
+        out.write(0);
+        for (byte[] field : fields) {
+            out.writeInt(field.length);
+            out.write(field);
+        }
+        return bytes.toByteArray();
+    }
+
+    @Test
+    void whatIsSignedOrBoundHasALabelAndEveryFieldInItsPlace() throws Exception {
+        String headerHash = "0123456789abcdef".repeat(4);
+        byte[] id = utf8(ID);
+        byte[] hash = Bytes.fromHex(headerHash);
+        byte[] enc = {1};
+        byte[] text = {2};
+        byte[] sums = Bytes.concat(Bytes.sha256(enc), Bytes.sha256(text));
+        byte[] encSum = Arrays.copyOf(sums, 32);
+        byte[] textSum = Arrays.copyOfRange(sums, 32, 64);
+        assertThat(Canonical.receipt(ID, headerHash)).isEqualTo(fields("receipt", id, hash));
+        assertThat(Canonical.refusal(ID, headerHash, "seal_window_closed"))
+                .isEqualTo(fields("refusal", id, hash, utf8("seal_window_closed")));
+        assertThat(Canonical.detailInfo(ID, headerHash)).isEqualTo(fields("create-error", id, hash));
+        assertThat(Canonical.detail(ID, headerHash, enc, text))
+                .isEqualTo(fields("create-error-sig", id, hash, encSum, textSum));
+        assertThat(Canonical.answerInfo(ID, headerHash, 3, 5, "1-2"))
+                .isEqualTo(fields("answer", id, hash, Bytes.u64(3), Bytes.u64(5), utf8("1-2")));
+        assertThat(Canonical.answer(ID, headerHash, 3, 5, "1-2", enc, text)).isEqualTo(
+                fields("answer-sig", id, hash, Bytes.u64(3), Bytes.u64(5), utf8("1-2"), encSum, textSum));
+        assertThat(Canonical.summary(ID, utf8("{\"v\":1,\"sig\":\"a\"}")))
+                .isEqualTo(fields("final", id, Bytes.sha256(utf8("{\"v\":1}"))));
+        assertThat(Canonical.itemData(4)).isEqualTo(fields("item", Bytes.u64(4)));
+        String digest = Bytes.hex(Bytes.sha256(fields("id", text, enc))).substring(0, 32);
+        assertThat(Canonical.batchId(text, enc, false)).isEqualTo("batch_" + digest);
+        assertThat(Canonical.batchId(text, enc, true)).isEqualTo("batch_pool_" + digest);
     }
 
     @Test
@@ -321,6 +378,25 @@ class FormatRulesTest {
         for (String none : List.of("{\"error\":{\"code\":1}}", "{\"error\":[]}", "[]", "{}", "{\"error\":{}}", "null")) {
             assertThat(ApiAnswers.errorCode(JsonParser.parseString(none))).as(none).isNull();
         }
+    }
+
+    @Test
+    void aDetailNamesARequestOfTheBatchAndARule() throws Exception {
+        JsonObject detail = JsonParser.parseString("{\"index\":2,\"rule\":\"a_1\",\"message\":\"m\",\"more\":1}").getAsJsonObject();
+        assertThat(ApiAnswers.detailPlaintext(utf8(detail.toString()), 3)).isEqualTo(new ApiAnswers.Detail(2, "a_1", "m"));
+        for (List<String> row : List.of(List.of("index", "3"), List.of("index", "-1"), List.of("index", "0.5"),
+                List.of("index", "\"1\""), List.of("rule", "\"\""), List.of("rule", "\"a b\""), List.of("rule", "\"A\""),
+                List.of("rule", "\"" + "a".repeat(65) + "\""), List.of("rule", "1"), List.of("message", "1"),
+                List.of("message", "\"" + "a".repeat(4097) + "\""))) {
+            byte[] other = utf8(changed(detail, v -> v.add(row.get(0), JsonParser.parseString(row.get(1)))).toString());
+            refused("invalid_value", "detail " + row.get(0), row.toString(), () -> ApiAnswers.detailPlaintext(other, 3));
+        }
+        for (String name : List.of("index", "rule", "message")) {
+            refused("invalid_fields", "lacks " + name, "",
+                    () -> ApiAnswers.detailPlaintext(utf8(changed(detail, v -> v.remove(name)).toString()), 3));
+        }
+        refused("invalid_value", "an object", "", () -> ApiAnswers.detailPlaintext(utf8("[]"), 3));
+        refused("too_large", () -> ApiAnswers.detailPlaintext(Arrays.copyOf(utf8(detail.toString()), 8193), 3));
     }
 
     @Test

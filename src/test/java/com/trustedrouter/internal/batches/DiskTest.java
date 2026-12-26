@@ -228,14 +228,21 @@ class DiskTest {
         Files.write(file, utf8("12345"));
         assertThat(Disk.SYSTEM.read(file, 5).data).isEqualTo(utf8("12345"));
         assertThat(Disk.SYSTEM.read(file, 4).kind).isEqualTo(Disk.Kind.TOO_LARGE);
-        assertThat(Disk.SYSTEM.read(Files.createDirectory(folder.resolve("folder")), 100).kind).isEqualTo(Disk.Kind.UNFIT);
+        // Anything else is not even opened: a pipe, say, would wait for someone who writes to it.
+        Disk looking = new Disk() {
+            @Override
+            byte[] content(Path name, int size) {
+                throw new AssertionError(name.getFileName() + " is opened");
+            }
+        };
+        assertThat(looking.read(Files.createDirectory(folder.resolve("folder")), 100).kind).isEqualTo(Disk.Kind.UNFIT);
         if (!WINDOWS) {
             Path pipe = folder.resolve("pipe");
             assertThat(new ProcessBuilder("mkfifo", pipe.toString()).start().waitFor()).isZero();
-            assertThat(Disk.SYSTEM.read(pipe, 100).kind).isEqualTo(Disk.Kind.UNFIT);
+            assertThat(looking.read(pipe, 100).kind).isEqualTo(Disk.Kind.UNFIT);
         }
         linkTo(folder.resolve("link"), file);
-        assertThat(Disk.SYSTEM.read(folder.resolve("link"), 100).kind).isEqualTo(Disk.Kind.UNFIT);
+        assertThat(looking.read(folder.resolve("link"), 100).kind).isEqualTo(Disk.Kind.UNFIT);
         refused("job_file_invalid", "regular file", "",
                 () -> new JobFiles(Disk.SYSTEM).read(JobPlace.of(folder.resolve("link"))));
     }
@@ -271,6 +278,14 @@ class DiskTest {
         assertThat(shorter.read(file, 100).kind).isEqualTo(Disk.Kind.UNFIT);
         Disk gone = before(() -> Files.delete(file));
         assertThat(gone.read(file, 100).kind).isEqualTo(Disk.Kind.MISSING);
+        // Less than the whole of a file that has not changed is no content either.
+        Files.write(file, utf8("12345"));
+        assertThat(new Disk() {
+            @Override
+            byte[] content(Path name, int size) throws IOException {
+                return super.content(name, size - 3);
+            }
+        }.read(file, 100).kind).isEqualTo(Disk.Kind.UNFIT);
     }
 
     @Test

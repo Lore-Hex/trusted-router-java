@@ -53,6 +53,7 @@ class JobFileTest {
 
     private static final String SEALED = "x25519_sealed";
     private static final String REFUSED = "x25519_refused";
+    private static final String ACCEPTED = "x25519_accepted";
 
     @Test
     void theFileOfTheseTestsIsTaken() throws Exception {
@@ -103,6 +104,10 @@ class JobFileTest {
         refusedFor(SEALED, "state must be", d -> d.addProperty("state", "Accepted"));
         refusedFor(SEALED, "state must be", d -> d.addProperty("state", 1));
         refusedFor(SEALED, "a sealed job file", d -> d.remove("body"));
+        refusedFor(ACCEPTED, "must not hold body or refusal", d -> d.addProperty("body", "orders.sealed.body"));
+        refusedFor(ACCEPTED, "must not hold body or refusal",
+                d -> d.add("refusal", Vectors.parse(textOf(REFUSED)).get("refusal")));
+        refusedFor(ACCEPTED, "receipt does not verify", d -> d.addProperty("receipt", Bytes.base64(new byte[64])));
         refusedFor(REFUSED, "a refused job file", d -> d.remove("body"));
         refusedFor(REFUSED, "a refused job file",
                 d -> d.add("receipt", Vectors.parse(textOf("x25519_accepted")).get("receipt")));
@@ -112,22 +117,53 @@ class JobFileTest {
                 Bytes.base64(utf8(string(b64(d.get("refusal").getAsString())).replaceFirst("\"epoch\":\".", "\"epoch\":\"f")))));
     }
 
+    /** Each case is a file whose parts are all in order, and one of them belongs to another job. */
+    @Test
+    void theHeaderSaysWhatTheRestOfTheFileHasToBe() throws Exception {
+        mismatched(SEALED, "not the hash of the header and enc", d -> d.addProperty("batch_id", "batch_" + "0".repeat(32)));
+        mismatched(SEALED, "endpoint, model or count", d -> d.addProperty("endpoint", "/v1/other"));
+        mismatched(SEALED, "endpoint, model or count", d -> d.addProperty("model", "other"));
+        mismatched(SEALED, "endpoint, model or count", d -> d.addProperty("count", 2));
+        String seed = Bytes.base64(new byte[32]);
+        String publicHalf = Bytes.base64(Opener.publicOf(Suite.X25519, new byte[32]));
+        mismatched(SEALED, "the result key is not the header's", d -> {
+            d.getAsJsonObject("result_key").addProperty("private_seed", seed);
+            d.getAsJsonObject("result_key").addProperty("public_key", publicHalf);
+        });
+        refused("job_file_seed_mismatch", "does not give its public_key", "", () -> JobFile.decode(
+                changed(SEALED, d -> d.getAsJsonObject("result_key").addProperty("private_seed", seed))));
+        mismatched("x25519_replaces", "must not name this batch itself", d -> {
+            for (String name : List.of("batch_id", "header", "enc")) { d.getAsJsonObject("replaces").add(name, d.get(name)); }
+        });
+        mismatched("x25519_replaces", "replaces.batch_id is not the hash",
+                d -> d.getAsJsonObject("replaces").add("batch_id", d.get("batch_id")));
+        for (int ids : new int[] {0, 2, 4}) {
+            JsonArray other = new JsonArray();
+            for (int at = 0; at < ids; at++) { other.add("id-" + at); }
+            refusedFor(SEALED, "one string for each request", d -> d.add("custom_ids", other));
+        }
+    }
+
     @Test
     void theEpochIsTheOneOfTheDocument() {
         mismatched(SEALED, "not named", d -> d.getAsJsonObject("epoch").addProperty("id", "0".repeat(32)));
         mismatched(SEALED, "result_signing_key", d -> d.getAsJsonObject("epoch").addProperty("result_signing_key",
                 Bytes.base64(new byte[32])));
         mismatched(SEALED, "times", d -> d.getAsJsonObject("epoch").addProperty("open_not_after", 1));
-        mismatched(SEALED, "does not match its key_id", d -> {
-            JsonObject evidence = d.getAsJsonObject("key_evidence");
-            JsonObject document = Vectors.parse(string(b64(evidence.get("document").getAsString())));
-            for (JsonElement epoch : document.getAsJsonArray("epochs")) {
-                for (JsonElement key : epoch.getAsJsonObject().getAsJsonArray("keys")) {
-                    key.getAsJsonObject().addProperty("public_key", Bytes.base64(new byte[32]));
-                }
-            }
-            evidence.addProperty("document", Bytes.base64(utf8(document.toString())));
-        });
+        mismatched(SEALED, "does not match its key_id",
+                d -> eachKey(d, key -> key.addProperty("public_key", Bytes.base64(new byte[32]))));
+        mismatched(SEALED, "the header's sealing key is not in the epoch",
+                d -> eachKey(d, key -> key.addProperty("key_id", "0".repeat(32))));
+    }
+
+    /** Changes each sealing key in the document that the file keeps. */
+    private static void eachKey(JsonObject file, Consumer<JsonObject> edit) {
+        JsonObject evidence = file.getAsJsonObject("key_evidence");
+        JsonObject document = Vectors.parse(string(b64(evidence.get("document").getAsString())));
+        for (JsonElement epoch : document.getAsJsonArray("epochs")) {
+            for (JsonElement key : epoch.getAsJsonObject().getAsJsonArray("keys")) { edit.accept(key.getAsJsonObject()); }
+        }
+        evidence.addProperty("document", Bytes.base64(utf8(document.toString())));
     }
 
     @Test

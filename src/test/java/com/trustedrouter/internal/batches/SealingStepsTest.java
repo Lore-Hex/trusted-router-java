@@ -141,6 +141,8 @@ class SealingStepsTest {
             v.addProperty("n", Holder.base64Url(modulus));
         }));
         keysRefused("no RSA", "invalid_signature", entry(v -> v.addProperty("kty", "EC")));
+        keysRefused("no exponent", "invalid_signature", entry(v -> v.remove("e")));
+        keysRefused("an exponent of two", "invalid_signature", entry(v -> v.addProperty("e", "Ag")));
         keysRefused("an entry that is none", "invalid_signature", v -> v.getAsJsonArray("keys").add(1));
         tokenRefused("a signature that is not base64url", "invalid_signature", holder.token(document) + "=");
 
@@ -218,6 +220,14 @@ class SealingStepsTest {
                 in("container", v -> v.addProperty("image_digest", "SHA256:" + "A".repeat(64))));
         claimRefused("no instance", "missing_vm_identity", in("gce", v -> v.remove("instance_id")));
         claimRefused("an empty zone", "missing_vm_identity", in("gce", v -> v.addProperty("zone", "")));
+    }
+
+    @Test
+    void aTokenMayNameEachKindOfConfidentialHardware() throws Exception {
+        for (String model : List.of("GCP_AMD_SEV", "GCP_AMD_SEV_ES", "GCP_INTEL_TDX")) {
+            String token = holder.token(document, v -> v.addProperty("hwmodel", model));
+            assertThat(Attestation.verify(token, holder.keySet(), NOW).imageDigest()).as(model).isEqualTo(IMAGE);
+        }
     }
 
     private static Consumer<JsonObject> in(String submod, Consumer<JsonObject> edit) {
@@ -433,6 +443,10 @@ class SealingStepsTest {
                 () -> choose(v -> keyOf(epochOf(v)).addProperty("key_id", "0".repeat(32))));
         refusedAt(3, "invalid_document", "another length",
                 () -> choose(v -> keyOf(epochOf(v)).addProperty("public_key", "AAAA")));
+        refusedAt(3, "invalid_document", "another length, under the id that it has", () -> choose(v -> {
+            keyOf(epochOf(v)).addProperty("public_key", "AAAA");
+            keyOf(epochOf(v)).addProperty("key_id", Canonical.sealingKeyId(Suite.X25519, new byte[3]));
+        }));
     }
 
     @Test

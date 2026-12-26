@@ -125,8 +125,8 @@ class CreateBodyTest {
                 "{\"endpoint\":\"/a\",\"endpoint\":\""))));
         for (JsonPrimitive request : List.of(new JsonPrimitive(Bytes.base64(new byte[16])),
                 new JsonPrimitive("A".repeat(23) + "B="), new JsonPrimitive(7))) {
-            refused("invalid_request", "", request.toString(), () -> CreateBody.parse(
-                    changed(v -> v.getAsJsonArray("requests").set(1, request))));
+            refused("invalid_request", request.isString() ? "at least 17 bytes" : "every request is a string",
+                    request.toString(), () -> CreateBody.parse(changed(v -> v.getAsJsonArray("requests").set(1, request))));
         }
         refused("invalid_request", "no escapes", "", () -> CreateBody.parse(
                 utf8(sample().toString().replace("\"requests\":[\"", "\"requests\":[\"\\u0041"))));

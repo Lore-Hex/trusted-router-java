@@ -382,23 +382,44 @@ class CreateAnswersTest {
         }
     }
 
-    /** What the caller's own key throws when it was the call's end that ended the wait for it. */
+    /** The call ends while the caller's own key is asked, whatever that key does about it. */
     @Test
     void anInterruptEndsTheWaitForAResultKeyThatIsKeptElsewhere() throws Exception {
-        ExternalResultKey key = new JobReadsTest.KeptElsewhere() {
-            @Override
-            public byte[] decapsulate(byte[] enc) throws IOException {
-                Thread.currentThread().interrupt();
-                throw new IOException("unit: the key store gave up");
-            }
-        };
+        int number = 0;
+        for (String gives : List.of("a failure", "another secret", "the secret")) {
+            anotherWorld(number++);
+            ExternalResultKey key = new JobReadsTest.KeptElsewhere() {
+                @Override
+                public byte[] decapsulate(byte[] enc) throws IOException {
+                    Thread.currentThread().interrupt();
+                    if (gives.equals("a failure")) { throw new IOException("unit: the key store gave up"); }
+                    return gives.equals("another secret") ? new byte[32] : super.decapsulate(enc);
+                }
+            };
+            gateway.createAnswers.add((body, view) -> {
+                StandInGateway.Job job = gateway.open(body);
+                return StandInGateway.detail(job, DETAIL, job.by, Holder.AS_IT_IS);
+            });
+            Throwable thrown = catchThrowable(() -> world.create(world.orders().resultKey(key)));
+            assertThat(Thread.interrupted()).isTrue();
+            assertThat(thrown).as(gives).isInstanceOf(InternalException.class).hasMessage("TrustedRouter request cancelled");
+            stays("sealed");
+        }
+    }
+
+    @Test
+    void aDetailThatTheCallersOwnKeyDoesNotOpenShowsNothingOfWhatThatKeyGave() throws Exception {
+        byte[] shared = Vectors.utf8("unit: a secret of the key's own!");
         gateway.createAnswers.add((body, view) -> {
             StandInGateway.Job job = gateway.open(body);
             return StandInGateway.detail(job, DETAIL, job.by, Holder.AS_IT_IS);
         });
-        Throwable thrown = catchThrowable(() -> world.create(world.orders().resultKey(key)));
-        assertThat(Thread.interrupted()).isTrue();
-        assertThat(thrown).isInstanceOf(InternalException.class).hasMessage("TrustedRouter request cancelled");
+        SealedCreateException error = createEnded(world, Outcome.UNCHECKED, "detail_unverified", 400, "(detail_open)",
+                () -> world.create(world.orders().resultKey(new JobReadsTest.KeptElsewhere() {
+                    @Override
+                    public byte[] decapsulate(byte[] enc) { return shared.clone(); }
+                })));
+        JobReadsTest.showsNothingOf(shared, error);
         stays("sealed");
     }
 
@@ -409,6 +430,18 @@ class CreateAnswersTest {
     private static final String LATER = "sending the same body again now would not help, and the library does not seal again by "
             + "itself. The job file and the stored body are kept: once that is put right, create(jobFile) sends the same bytes "
             + "again. The answer is not signed, so it proves nothing about the batch.";
+
+    @Test
+    void aBatchThatIsGoneIsSaidToBeAndWhatIsLostIsNotForLater() throws Exception {
+        gateway.createAnswers.add(always(refuse(410, "batch_deleted")));
+        createEnded(world, Outcome.GONE, "batch_deleted", 410, NO_USE, world::create);
+        anotherWorld(1);
+        gateway.createAnswers.add(always(refuse(404, "batch_deleted")));
+        createEnded(world, Outcome.STOPPED, "batch_deleted", 404, NO_USE, world::create);
+        anotherWorld(2);
+        gateway.createAnswers.add(always(refuse(404, "not_found")));
+        createEnded(world, Outcome.STOPPED, "not_found", 404, LATER, world::create);
+    }
 
     @ParameterizedTest
     @CsvSource(nullValues = "-", value = {

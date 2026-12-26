@@ -15,6 +15,7 @@ import java.net.SocketAddress;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.util.List;
@@ -152,7 +153,9 @@ class DirectFetchTest {
         ProxySelector.setDefault(new ProxySelector() {
             @Override
             public List<Proxy> select(URI uri) {
-                return List.of(new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 1)));
+                // A socket asks for itself, and takes no other kind.
+                Proxy.Type kind = "socket".equals(uri.getScheme()) ? Proxy.Type.SOCKS : Proxy.Type.HTTP;
+                return List.of(new Proxy(kind, new InetSocketAddress("127.0.0.1", 1)));
             }
 
             @Override
@@ -219,6 +222,16 @@ class DirectFetchTest {
             assertThat(catchThrowable(() -> DirectFetch.authoritiesIn(missing))).as(missing.toString())
                     .isInstanceOfAny(GeneralSecurityException.class, IOException.class);
         }
+        // Nor a file that is there, when its path begins at the working directory.
+        Path here = Files.createTempFile(Files.createDirectories(Path.of("build")), "unit", ".p12");
+        try {
+            Files.copy(cacerts().toPath(), here, StandardCopyOption.REPLACE_EXISTING);
+            assertThat(DirectFetch.authoritiesIn(here.toAbsolutePath().toFile())).isNotNull();
+            assertThat(catchThrowable(() -> DirectFetch.authoritiesIn(here.toFile())))
+                    .isInstanceOf(GeneralSecurityException.class);
+        } finally {
+            Files.delete(here);
+        }
     }
 
     @Test
@@ -254,9 +267,9 @@ class DirectFetchTest {
         endsInTime("a body that comes slowly", fetch);
         assertThat(server.getRequestCount()).isEqualTo(3);
         CountDownLatch over = new CountDownLatch(1);
-        endsInTime("a name lookup that does not return", fetch(name -> {
+        endsInTime("a name lookup that does not return in time", fetch(name -> {
             try {
-                over.await();
+                over.await(12, TimeUnit.SECONDS);
             } catch (InterruptedException ended) {
                 Thread.currentThread().interrupt();
             }
@@ -320,11 +333,16 @@ class DirectFetchTest {
                 .hasMessage("TrustedRouter request cancelled");
         cancelled.accept(thrown.get());
         assertThat(closed.await(8, TimeUnit.SECONDS)).isTrue();
-        // One that was ended before sends nothing.
+        // One that was ended before sends nothing, and does not begin to.
         Thread.currentThread().interrupt();
         Throwable before = catchThrowable(() -> fetch.get(URL, 100));
         assertThat(Thread.interrupted()).isTrue();
         cancelled.accept(before);
+        Machine ended = new Machine() {
+            @Override
+            void requireRunning() throws IOException { throw new InternalException(499, "TrustedRouter request cancelled", null); }
+        };
+        cancelled.accept(catchThrowable(() -> fetch(NAMES, ended, 2000).get(URL, 100)));
         assertThat(server.getRequestCount()).isEqualTo(1);
     }
 }

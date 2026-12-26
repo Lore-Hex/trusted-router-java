@@ -63,7 +63,10 @@ public final class OwnThread<T> {
                         .get(millis, TimeUnit.MILLISECONDS);
                 if (first != this) { throw SingleSender.stopped(null); }
             }
-            return result.get(millis, TimeUnit.MILLISECONDS);
+            T given = result.get(millis, TimeUnit.MILLISECONDS);
+            // Work that is over needs no waiting, which an interrupt could end. The call ends all the same.
+            SingleSender.requireRunning();
+            return given;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw SingleSender.stopped(interrupted);

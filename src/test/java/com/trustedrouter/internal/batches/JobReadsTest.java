@@ -34,6 +34,7 @@ import com.trustedrouter.errors.InternalException;
 import com.trustedrouter.internal.SingleSender.Reply;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
@@ -42,7 +43,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.function.Consumer;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -232,6 +235,14 @@ class JobReadsTest {
         read.addProperty("sealed", false);
         answersWith(read);
         assertThat(given.job().refresh().getState()).isEqualTo(SealedBatchState.SEALED);
+        JsonArray one = new JsonArray();
+        one.add(gateway.answerOf(given.batch(), 2)); // signed for this batch
+        read.add("results", one);
+        answersWith(read);
+        assertThat(given.job().refresh().getState()).isEqualTo(SealedBatchState.SEALED);
+        read.addProperty("sealed", true);
+        answersWith(read);
+        assertThat(given.job().refresh().getState()).isEqualTo(SealedBatchState.ACCEPTED);
     }
 
     @Test
@@ -315,6 +326,14 @@ class JobReadsTest {
         assertThat(given.job().refresh().getState()).isEqualTo(SealedBatchState.ACCEPTED);
         assertThat(gateway.asked).hasSize(3);
         assertThat(world.time.pauses).containsExactly(1000L, 2000L);
+    }
+
+    @Test
+    void thePausesBetweenTwoReadsGrowTo30Seconds() throws Exception {
+        World.Given given = world.accepted();
+        for (int count = 0; count < 8; count++) { gateway.readAnswers.add(lost()); }
+        assertThat(given.job().refresh(Duration.ofHours(1)).getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(world.time.pauses).containsExactly(1000L, 2000L, 4000L, 8000L, 16_000L, 30_000L, 30_000L, 30_000L);
     }
 
     @Test
@@ -412,6 +431,18 @@ class JobReadsTest {
         Thread.currentThread().interrupt();
         cancelled(() -> given.job().results());
         assertThat(gateway.asked).hasSize(1);
+    }
+
+    @Test
+    void aCallThatWasEndedBeforeLooksAtNoFile() throws Exception {
+        SealedBatchJob job = world.accepted().job();
+        Files.delete(world.file());
+        for (ThrowingCallable call : List.<ThrowingCallable>of(job::refresh, () -> job.await(Duration.ofMinutes(1)), job::results)) {
+            refused("job_file_missing", call);
+            Thread.currentThread().interrupt();
+            cancelled(call);
+        }
+        assertThat(gateway.asked).isEmpty();
     }
 
     @Test
@@ -559,6 +590,28 @@ class JobReadsTest {
         assertThat(results).extracting(result -> Vectors.string(result.getPlaintext())).isEqualTo(texts);
     }
 
+    /** The limits on what the gateway says do not hold for an answer that a provider gave, once it has opened. */
+    @Test
+    void anAnswerIsGivenHoweverManyValuesItHasAndHoweverDeepTheyAre() throws Exception {
+        List<String> texts = List.of("{\"custom_id\":\"many\",\"response\":{\"all\":[" + "0,".repeat(1_000_001) + "0]}}",
+                "{\"custom_id\":\"deep\",\"response\":" + "[".repeat(1001) + "]".repeat(1001) + "}");
+        World.Given given = world.accepted(world.sealed("large.json", List.of("{}", "{}"), null, null, null), true);
+        JsonArray answers = new JsonArray();
+        for (int index = 0; index < texts.size(); index++) {
+            answers.add(StandInGateway.answerOf(given.batch(), index, given.batch().by, "", texts.get(index),
+                    given.batch().view.parsed.resultPublic));
+        }
+        answersWith(finished(given.batch(), gateway.summaryOf(given.batch()), answers));
+        List<SealedBatchResult> results = all(given.job().results());
+        assertThat(results.get(0).getCustomId()).isEqualTo("many");
+        assertThat(results.get(0).getResponse().getAsJsonArray("all").size()).isEqualTo(1_000_002);
+        // Below 1000 levels the reader does not go, so of this one there is the text alone.
+        assertThat(results.get(1).getCustomId()).isNull();
+        for (int index = 0; index < texts.size(); index++) {
+            assertThat(Vectors.string(results.get(index).getPlaintext()).equals(texts.get(index))).isTrue();
+        }
+    }
+
     @Test
     void theAnswersOfAPoolOrderComeFromTheRunsThatItsSummaryKeeps() throws Exception {
         World.Given given = world.accepted(world.sealed("pool.json", World.ORDERS, new PoolTerms("85%", "24h", "cancel", null),
@@ -588,6 +641,52 @@ class JobReadsTest {
         three.set(2, StandInGateway.answerOf(batch, 2, other, "", "{}", batch.view.parsed.resultPublic));
         answersWith(finished(batch, gateway.summaryOf(batch), three));
         check(3, "answer_signature", () -> given.job().results());
+    }
+
+    /** Each is signed by the epoch's own key. */
+    @Test
+    void aSummaryOfAnythingButThisJobIsRefused() throws Exception {
+        World.Given given = world.sealed();
+        Map<String, Consumer<JsonObject>> changes = Map.of(
+                "summary_batch_id", summary -> summary.addProperty("batch_id", "batch_" + "0".repeat(32)),
+                "summary_header_hash", summary -> summary.addProperty("header_hash", "0".repeat(64)),
+                "summary_epoch", summary -> summary.addProperty("epoch", "0".repeat(32)),
+                "summary_count", summary -> {
+                    summary.addProperty("count", 4);
+                    summary.addProperty("completed", 4);
+                });
+        for (Map.Entry<String, Consumer<JsonObject>> change : changes.entrySet()) {
+            JsonObject summary = gateway.summaryOf(given.batch(), given.batch().by, change.getValue());
+            answersWith(finished(given.batch(), summary, new JsonArray()));
+            check(1, change.getKey(), () -> given.job().refresh());
+            assertThat(given.job().getState()).as(change.getKey()).isEqualTo(SealedBatchState.SEALED);
+        }
+    }
+
+    @Test
+    void aFinishedReadHasOneAnswerForEachRequestAndNoOther() throws Exception {
+        World.Given given = world.accepted();
+        StandInGateway.Job batch = given.batch();
+        BatchView view = batch.view;
+        JsonArray twice = gateway.answersOf(batch);
+        twice.add(gateway.answerOf(batch, 1)); // as good as the first one
+        JsonArray beyond = gateway.answersOf(batch);
+        JsonObject fourth = gateway.answerOf(batch, 1);
+        fourth.addProperty("index", 3);
+        beyond.add(fourth);
+        for (JsonArray answers : List.of(twice, beyond)) {
+            answersWith(finished(batch, gateway.summaryOf(batch), answers));
+            check(2, "answer_set", () -> given.job().results());
+        }
+        // An encapsulation of another suite's length. The signature covers it.
+        JsonArray longer = gateway.answersOf(batch);
+        byte[] enc = new byte[Suite.XWING.encLength];
+        JsonObject first = longer.get(0).getAsJsonObject();
+        first.addProperty("enc", Bytes.base64(enc));
+        first.addProperty("sig", Bytes.base64(batch.by.sign(Canonical.answer(view.batchId, view.headerHash, 0, 3, "", enc,
+                Vectors.b64(first.get("ciphertext").getAsString())))));
+        answersWith(finished(batch, gateway.summaryOf(batch), longer));
+        check(3, "answer_enc_length", () -> given.job().results());
     }
 
     @Test
@@ -732,6 +831,29 @@ class JobReadsTest {
         }
     }
 
+    /** What a caller's key gave is in no error, in no spelling. */
+    static void showsNothingOf(byte[] shared, Throwable thrown) {
+        assertThat(Refusals.shown(thrown)).doesNotContain(new String(shared, StandardCharsets.ISO_8859_1),
+                Bytes.hex(shared), Bytes.base64(shared), Arrays.toString(shared));
+    }
+
+    @Test
+    void theSecretThatTheCallersOwnKeyGivesIsInNoError() throws Exception {
+        for (int length : new int[] {32, 31, 64}) {
+            byte[] shared = Vectors.utf8("unit: a secret of the key's own, which nobody else is to see now");
+            byte[] given = Arrays.copyOf(shared, length);
+            world = new World(Files.createDirectory(folder.resolve("length-" + length)));
+            gateway = world.gateway;
+            SealedBatchResults results = keptElsewhere(new KeptElsewhere() {
+                @Override
+                public byte[] decapsulate(byte[] enc) { return given.clone(); }
+            }).job().results();
+            Throwable thrown = catchThrowable(results::read);
+            assertThat(thrown).isInstanceOf(length == 32 ? SealedCheckException.class : IllegalArgumentException.class);
+            showsNothingOf(given, thrown);
+        }
+    }
+
     @Test
     void aJobWhoseXWingKeyIsKeptElsewhereIsFollowedAndVerifiedAndItsAnswersDoNotOpen() throws Exception {
         String read = Vectors.cases("answers.json", "cases").stream().filter(one -> one.text("name").equals("managed-xwing"))
@@ -854,16 +976,18 @@ class JobReadsTest {
 
     @Test
     void theReplacedBatchsJobFileIsLookedForBesideTheJobFileAndFromHere() throws Exception {
-        Path here = Path.of("").toAbsolutePath();
-        String fromHere;
+        // A folder under the working directory: from there and not from the job's own folder leads "build/…" to it.
+        Path under = Files.createTempDirectory(Files.createDirectories(Path.of("build")), "unit");
         try {
-            fromHere = here.relativize(world.file()).toString();
-        } catch (IllegalArgumentException anotherDrive) {
-            fromHere = world.file().toString();
+            world = new World(under);
+            gateway = world.gateway;
+            String fromHere = under.resolve("orders.sealed.json").toString();
+            assertThat(replacing(fromHere, false).job().refresh().getReplaced().isJobFileFound()).isTrue();
+        } finally {
+            for (String name : world.names()) { Files.delete(under.resolve(name)); }
+            Files.delete(under);
         }
-        assertThat(replacing(fromHere, false).job().refresh().getReplaced().isJobFileFound()).isTrue();
-        Files.delete(world.file());
-        Files.delete(world.file(SECOND));
+        begin();
         World.Given beside = replacing("orders.sealed.json", false);
         assertThat(beside.job().refresh().getReplaced().isJobFileFound()).isTrue();
         // What has the name must be that very batch's file, and name its epoch.

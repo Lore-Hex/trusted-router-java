@@ -94,7 +94,10 @@ final class CreateSender {
             throws IOException {
         try {
             Evidence signed = Evidence.ofCreate(job.view, reply.status(), reply.body());
-            return CreateErrors.rejected(signed.openDetail(JobReader.openerOf(job, external)), place.given());
+            SealedCreateException named =
+                    CreateErrors.rejected(signed.openDetail(JobReader.openerOf(job, external)), place.given());
+            machine.requireRunning(); // while the caller's own key was asked
+            return named;
         } catch (SealedFormatException | SealedJobFileException notChecked) {
             machine.requireRunning();
             return CreateErrors.unchecked(notChecked.getReason(), place.given());
