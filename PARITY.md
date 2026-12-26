@@ -66,7 +66,9 @@ A job's `await` is `wait` in the other SDKs, since `Object` has a method of that
 thread ends a call for a sealed batch as an aborted signal does in JavaScript. The API key of a client
 does not change, so the reason `api_key_changed` does not occur. The Sigstore library is an optional
 dependency, and it brings no finished trust root along, so the first check of a sealing key needs one
-successful update of that root.
+successful update of that root. On Android a new sealed batch cannot be made for now, since the evidence
+for the sealing key is fetched with the certificate authorities of the Java runtime alone; a job can be
+opened, followed and read there where the platform has the algorithms.
 
 Java before JDK 25 has no standard TLS-exporter API. Certificate-bound attestation works on the
 supported Java 17 surface. Exporter-bound verification is available when the application supplies

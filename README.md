@@ -385,9 +385,16 @@ that was chosen, and the estimated and counted tokens.
 
 Sealed batches use the cryptography of the Java platform. JDK 17 has all of it. On a platform that
 lacks a part, as an Android version without X25519 or Ed25519 does, every call for sealed batches ends
-with `SealedCryptoUnavailableException` before anything is read or sent. **Making a new one needs one
-more library**, which checks the Sigstore signature of the custody list. This SDK does not bring it
-along, so add it to your application's dependencies:
+with `SealedCryptoUnavailableException` before anything is read or sent.
+
+**A new sealed batch cannot be made on Android for now**, on any version: the library fetches the
+evidence for the sealing key with the certificate authorities that come with the Java runtime and with
+no others, and Android has no such file. There `create` ends with `SealingKeyException`
+(`trust_client_unavailable`) before it seals anything. Opening a job file, following its job and reading
+its answers work on Android where the platform has the algorithms.
+
+**Making a new sealed batch needs one more library**, which checks the Sigstore signature of the
+custody list. This SDK does not bring it along, so add it to your application's dependencies:
 
 ```text
 dev.sigstore:sigstore-java:2.4.0

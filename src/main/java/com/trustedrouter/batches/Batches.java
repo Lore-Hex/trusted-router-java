@@ -25,7 +25,10 @@ import java.util.Iterator;
  * job file: nothing locks it for the others.
  *
  * <p>Making a new sealed batch needs one more library in the application, {@code dev.sigstore:sigstore-java:2.4.0}, for
- * the signature of the custody list. Everything else works without it.
+ * the signature of the custody list. Everything else works without it. On Android a new sealed batch cannot be made for
+ * now, since the library fetches the evidence for the sealing key with the certificate authorities of the Java
+ * runtime's own file alone, which Android does not have; opening a job file, following its job and reading its answers
+ * work there where the platform has X25519 and Ed25519.
  *
  * <p>Sealed batches cover the gateway's four batch endpoints, and sealed Pool orders all of them but {@code
  * /v1/embeddings}. Save finished results before the time for reading ends: it is 28 days from the signed summary's
