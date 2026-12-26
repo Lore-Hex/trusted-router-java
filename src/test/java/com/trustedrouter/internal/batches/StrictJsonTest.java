@@ -101,6 +101,27 @@ class StrictJsonTest {
         assertThat(read("[" + "1,".repeat(StrictJson.MAX_VALUES - 2) + "1]")).isNotNull();
     }
 
+    /** So 1000 levels is the same for a text that is read and for a value that is written, whatever the innermost holds. */
+    @Test
+    void anEmptyListOrObjectIsALevelToo() throws Exception {
+        for (String empty : List.of("[]", "{}")) {
+            for (String[] around : new String[][] {{"[", "]"}, {"{\"a\":", "}"}}) {
+                String most = around[0].repeat(999) + empty + around[1].repeat(999);
+                JsonElement value = read(most).value;
+                assertThat(written(value)).isEqualTo(most);
+                assertThat(read(around[0] + most + around[1])).isNull();
+                JsonArray list = new JsonArray();
+                list.add(value);
+                JsonObject object = new JsonObject();
+                object.add("a", value);
+                for (JsonElement deeper : List.of(list, object)) {
+                    assertThatThrownBy(() -> JsonText.utf8(deeper, 1 << 20)).hasMessage("not JSON");
+                    assertThatThrownBy(() -> JsonText.ascii(deeper)).hasMessage("not JSON");
+                }
+            }
+        }
+    }
+
     @Test
     void aNumberKeepsItsSpelling() {
         String half = "0.10e+2";

@@ -20,9 +20,11 @@ import java.util.Iterator;
  *
  * <p><b>The job file is the job.</b> {@code create} writes it, and the sealed body beside it, before it sends the
  * batch. For a result key that the library made it holds the key's private seed in the clear: whoever has the file can
- * read the answers, and without it nobody can. On Linux and macOS both files are readable by their owner only. Windows
- * does not keep that mode, so keep them there in a folder that only you can read. Let one program at a time work on a
- * job file: nothing locks it for the others.
+ * read the answers, and without it nobody can. On Linux and macOS the library makes both files readable by their owner
+ * only. Windows and some file systems do not keep that mode, so keep them there in a folder that only you can read. A
+ * call or a process that is broken off can leave a temporary file beside the two, whose name begins with a dot and ends
+ * with {@code .tmp}: it can hold all that the job file holds, the seed too. Let one program at a time work on a job
+ * file: nothing locks it for the others.
  *
  * <p>Making a new sealed batch needs one more library in the application, {@code dev.sigstore:sigstore-java:2.4.0}, for
  * the signature of the custody list. Everything else works without it. On Android a new sealed batch cannot be made for
@@ -69,7 +71,8 @@ public final class Batches {
          *
          * @param enc the encapsulated key
          * @return 32 bytes
-         * @throws IOException when the key cannot be used. It goes to the caller of the library as it is
+         * @throws IOException when the key cannot be used. It goes to the caller of the library as it is, unless
+         *     that call was ended meanwhile
          */
         byte[] decapsulate(byte[] enc) throws IOException;
     }
@@ -95,11 +98,12 @@ public final class Batches {
      * <p>The library gets the sealing key and checks it, seals, writes the job file and the sealed body beside it
      * (its name with {@code .body}), sends the create, checks the signed receipt, marks the job file accepted and
      * removes the stored body. If a check of the key fails ({@link SealedBatchException.SealingKeyException}),
-     * nothing is sealed, no batch is sent, and no file is left.
+     * neither file gets its name, and no batch is sent.
      *
-     * <p>A create whose outcome is not known is sent again, the same bytes, while the batch's {@code timeout}
-     * allows. After that {@link SealedCreateUncertainException} says that the batch may exist, and both files
-     * stay. {@link #create(Path)} then sends the stored body again.
+     * <p>After no answer, and after most answers that settle nothing, the create is sent again, the same bytes, if the
+     * batch's {@code timeout} allows. When its outcome stays unknown, {@link SealedCreateUncertainException} says that
+     * the batch may exist, and the library removes neither file. {@link #create(Path)} then sends the stored body
+     * again.
      *
      * <p><b>A Pool order</b> has a grade as its model ({@code professional}, say) and terms, such as a {@code
      * max_price} of {@code "85%"}, a {@code finish_within} of {@code "4h"} and {@code "cancel"} as {@code
@@ -117,9 +121,9 @@ public final class Batches {
      * a second batch may then run and be charged beside the first. It names only a job that is not known to be
      * accepted.
      *
-     * <p>What goes wrong with the batch is a {@link SealedBatchException} of one kind or another. An error of
-     * another family that comes after the files were written, such as the one of a call that was ended, leaves both
-     * files in place: the batch may exist if an attempt was made before it.
+     * <p>What goes wrong with the batch is a {@link SealedBatchException} of one kind or another. After an error of
+     * another family, such as that of a call that was ended or of a job file that could not be written, the batch may
+     * exist if an attempt was made before it: keep the files that are there, and go on with {@link #create(Path)}.
      *
      * @param batch the batch
      * @return the job, whose create was accepted
@@ -155,8 +159,8 @@ public final class Batches {
 
     /**
      * Sends the stored body of a create again whose outcome is not known, byte for byte, with no new look at the
-     * sealing key. The gateway makes one batch of them, however often they come. A job that is accepted already is
-     * given as it is.
+     * sealing key. The gateway makes one batch of them at most, however often they come. When the stored body is gone,
+     * the batch is looked for by its id. A job that is accepted already is given as it is.
      *
      * @param jobFile the job file
      * @return the job, whose create was accepted
@@ -216,13 +220,14 @@ public final class Batches {
      * Makes a batch that is not sealed: no job file and no seal. The gateway encrypts it at rest with the cloud's
      * key service.
      *
-     * <p>The create is sent once. When it ends without an answer the batch may have been made all the same.
+     * <p>The create is sent once. When it ends without an answer that the library can read, also after a status that
+     * says that it went well, the batch may have been made all the same: making it again can be charged a second time.
      *
      * @param batch the batch
      * @return the batch object, whose {@code id} {@link #retrieveUnsealed(String)} takes
      * @throws IllegalArgumentException when JSON cannot say the batch, or it does not fit in one create (10 MiB).
      *     Nothing was sent
-     * @throws TrustedRouterException when the gateway did not take it, or no answer came
+     * @throws TrustedRouterException when the gateway did not take it, or no answer came that can be read
      */
     public JsonObject createUnsealed(UnsealedBatch batch) throws TrustedRouterException {
         return runtime.createUnsealed(batch.endpoint, batch.model, items(batch.requests),
@@ -235,7 +240,7 @@ public final class Batches {
      * @param batchId the batch's id
      * @return the batch object
      * @throws IllegalArgumentException when that is no batch id. Nothing was sent
-     * @throws TrustedRouterException when the gateway did not give it, or no answer came
+     * @throws TrustedRouterException when the gateway did not give it, or no answer came that can be read
      */
     public JsonObject retrieveUnsealed(String batchId) throws TrustedRouterException {
         return runtime.retrieveUnsealed(batchId);

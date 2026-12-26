@@ -40,10 +40,10 @@ import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The shared vectors of sealed batches, run by this library. {@link #RUNNERS} has every set of cases, and
- * {@link #everySet} runs every case of each one, so none can be left out: {@link #theInventoryIsComplete}
- * looks for the sets in the files themselves, and names what is not run with its reason, and {@link
- * #everyCaseWasTaken} counts afterwards what was really run.
+ * The shared vectors of sealed batches, run by this library. {@link #RUNNERS} has every set of cases and {@link
+ * #INSIDE} those inside of a case, and {@link #everySet} runs every case of each one, so none can be left out: {@link
+ * #theInventoryIsComplete} looks for the sets in the files themselves, and names what is not run with its reason, and
+ * {@link #everyCaseWasTaken} counts afterwards what was really run.
  */
 class SharedVectorsTest {
     interface Runner {
@@ -141,6 +141,29 @@ class SharedVectorsTest {
             spelling.json objects 6:stored answer
             spelling.json objects 9:deletion marker
             """.split("\n"));
+    /** The sets of cases that the cases of a set have inside, by their paths there. */
+    private static final Map<String, List<String>> INSIDE = Map.of(
+            "epochs.json epochs", List.of("suites"),
+            "sealing.json cases", List.of("requests", "bodies_that_must_not_open"),
+            "receipt-refusal-detail.json cases", List.of("receipts_that_must_not_verify",
+                    "handed_on_that_must_not_be_accepted", "answers_with_a_member_given_twice", "refusals",
+                    "refusal_signatures_that_must_not_verify", "refusals_that_must_not_be_accepted",
+                    "validation_detail.details_that_must_not_be_shown"),
+            "answers.json cases", List.of("answers", "reads_with_a_member_given_twice", "extra_answers_hpke",
+                    "client_checks"),
+            "spelling.json objects", List.of("invalid"),
+            "gateway/pool-job.json cases", List.of("expect.answers"));
+    /** Those of them that are not run at all: without X-Wing nothing opens there, or only the gateway reads them. */
+    private static final Set<String> NOT_RUN_INSIDE = Set.of("""
+            sealing.json cases 1:managed-xwing bodies_that_must_not_open
+            sealing.json cases 3:pool-xwing bodies_that_must_not_open
+            sealing.json cases 4:managed-xwing-result-x25519 bodies_that_must_not_open
+            gateway/pool-job.json cases 1:pool-xwing-refused expect.answers
+            spelling.json objects 2:stored receipt invalid
+            spelling.json objects 5:manifest, v 2 invalid
+            spelling.json objects 6:stored answer invalid
+            spelling.json objects 9:deletion marker invalid
+            """.split("\n"));
     /** Objects of spelling.json that only the gateway reads or writes. */
     private static final Set<String> STORAGE_ONLY =
             Set.of("stored receipt", "manifest, v 2", "stored answer", "deletion marker");
@@ -156,20 +179,39 @@ class SharedVectorsTest {
     private static final Set<String> TAKEN = new TreeSet<>();
     /** Those of them that this library takes only in part. */
     private static final Set<String> TAKEN_IN_PART = new TreeSet<>();
+    /** Each case inside of a case, after the names of both and of its set. */
+    private static final Set<String> TAKEN_INSIDE = new TreeSet<>();
     /** The case that runs now. */
     private static String current = "";
+    /** The cases were asked for, and not another test of this class alone. */
+    private static boolean asked;
 
     @TestFactory
     Stream<DynamicContainer> everySet() {
-        return RUNNERS.entrySet().stream().map(set -> {
-            String[] place = set.getKey().split(" ", 2);
-            return DynamicContainer.dynamicContainer(set.getKey(), Vectors.cases(place[0], place[1]).stream()
-                    .map(entry -> DynamicTest.dynamicTest(entry.id(), () -> {
-                        current = set.getKey() + " " + entry.id();
-                        set.getValue().run(entry);
-                        TAKEN.add(current);
-                    })));
-        });
+        asked = true;
+        return sets();
+    }
+
+    private static Stream<DynamicContainer> sets() {
+        return RUNNERS.entrySet().stream().map(set -> DynamicContainer.dynamicContainer(set.getKey(),
+                Vectors.cases(casesOf(set.getKey())).stream().map(entry -> DynamicTest.dynamicTest(entry.id(), () -> {
+                    current = set.getKey() + " " + entry.id();
+                    set.getValue().run(entry);
+                    TAKEN.add(current);
+                }))));
+    }
+
+    private static JsonElement casesOf(String set) {
+        String[] place = set.split(" ", 2);
+        return Vectors.at(place[0], place[1]);
+    }
+
+    /** Runs each case of a set that stands inside the case that runs now. */
+    static void each(Case entry, String path, Runner runner) throws Exception {
+        for (Case inner : Vectors.cases(Vectors.within(entry.value(), path))) {
+            runner.run(inner);
+            TAKEN_INSIDE.add(current + " " + path + " " + inner.id());
+        }
     }
 
     /** For a runner that leaves out a part of its case: {@link #IN_PART} says why. */
@@ -180,15 +222,40 @@ class SharedVectorsTest {
     /** Every case of every set was run, by the files' own numbers, and only those that are named here in part. */
     @AfterAll
     static void everyCaseWasTaken() {
-        // When one other test is asked for, no case is run.
-        if (current.isEmpty()) { return; }
+        if (!asked) { return; }
+        Set<String> notRun = new TreeSet<>();
         for (String set : RUNNERS.keySet()) {
-            String[] place = set.split(" ", 2);
-            JsonElement cases = Vectors.at(place[0], place[1]);
-            int size = cases instanceof JsonObject members ? members.size() : cases.getAsJsonArray().size();
-            assertThat(TAKEN.stream().filter(name -> name.startsWith(set + " "))).as(set).hasSize(size);
+            JsonElement cases = casesOf(set);
+            taken(TAKEN, set, cases);
+            for (Case entry : Vectors.cases(cases)) {
+                for (String path : INSIDE.getOrDefault(set, List.of())) {
+                    String inside = set + " " + entry.id() + " " + path;
+                    if (NOT_RUN_INSIDE.contains(inside)) {
+                        notRun.add(inside);
+                        taken(TAKEN_INSIDE, inside, new JsonArray());
+                    } else {
+                        taken(TAKEN_INSIDE, inside, Vectors.within(entry.value(), path));
+                    }
+                }
+            }
         }
         assertThat(TAKEN_IN_PART).containsExactlyInAnyOrderElementsOf(IN_PART);
+        assertThat(notRun).containsExactlyInAnyOrderElementsOf(NOT_RUN_INSIDE);
+    }
+
+    private static void taken(Set<String> names, String set, JsonElement cases) {
+        assertThat(names.stream().filter(name -> name.startsWith(set + " "))).as(set).hasSize(Vectors.size(cases));
+    }
+
+    /** A set without its cases would pass without a word. */
+    @Test
+    void everySetGivesAllItsCases() {
+        List<DynamicContainer> sets = sets().toList();
+        assertThat(sets).hasSameSizeAs(RUNNERS.keySet());
+        for (DynamicContainer set : sets) {
+            String name = set.getDisplayName();
+            assertThat(set.getChildren().count()).as(name).isPositive().isEqualTo(Vectors.size(casesOf(name)));
+        }
     }
 
     @Test
@@ -215,6 +282,11 @@ class SharedVectorsTest {
         }
         assertThat(known).containsExactlyInAnyOrderElementsOf(Vectors.files());
         assertThat(RUNNERS.keySet()).containsExactlyInAnyOrderElementsOf(found);
+        for (String set : RUNNERS.keySet()) {
+            Set<String> inside = new TreeSet<>();
+            for (Case entry : Vectors.cases(casesOf(set))) { inside.addAll(Vectors.sets(entry.value(), "")); }
+            assertThat(inside).as(set).containsExactlyInAnyOrderElementsOf(INSIDE.getOrDefault(set, List.of()));
+        }
         List<String> objects = Vectors.cases("spelling.json", "objects").stream()
                 .map(entry -> entry.text("object")).toList();
         assertThat(objects).containsExactlyInAnyOrderElementsOf(
@@ -251,21 +323,19 @@ class SharedVectorsTest {
                 utf8(record.get("rule").getAsString()), utf8(record.get("genesis_digest").getAsString()),
                 Bytes.u64(record.get("genesis_list_issued_at").getAsLong()));
         assertThat(Bytes.hex(encoded)).isEqualTo(epoch.text("record_canonical_hex"));
-        JsonObject suites = epoch.object("suites");
-        assertThat(suites.keySet()).containsExactlyInAnyOrder(Suite.X25519.wire, Suite.XWING.wire);
-        for (String name : suites.keySet()) {
-            JsonObject key = suites.getAsJsonObject(name);
-            Suite suite = Suite.named(name);
-            byte[] publicHalf = b64(key.get("public_b64").getAsString());
-            byte[] seed = hex(key.get("derive_ikm_hex").getAsString());
-            assertThat(Canonical.sealingKeyId(suite, publicHalf)).isEqualTo(key.get("id").getAsString());
+        assertThat(epoch.object("suites").keySet()).containsExactlyInAnyOrder(Suite.X25519.wire, Suite.XWING.wire);
+        each(epoch, "suites", key -> {
+            Suite suite = Suite.named(key.id());
+            byte[] publicHalf = b64(key.text("public_b64"));
+            byte[] seed = hex(key.text("derive_ikm_hex"));
+            assertThat(Canonical.sealingKeyId(suite, publicHalf)).isEqualTo(key.text("id"));
             if (suite == Suite.XWING) {
                 refusedAsXwing(() -> Opener.publicOf(suite, seed));
-                continue;
+                return;
             }
-            assertThat(Bytes.hex(Hpke.KeyPair.fromSeed(seed).privateHalf)).isEqualTo(key.get("private_hex").getAsString());
+            assertThat(Bytes.hex(Hpke.KeyPair.fromSeed(seed).privateHalf)).isEqualTo(key.text("private_hex"));
             assertThat(Opener.publicOf(suite, seed)).isEqualTo(publicHalf);
-        }
+        });
     }
 
     // --- the header and the batch id --------------------------------------------------------------------
@@ -320,9 +390,8 @@ class SharedVectorsTest {
         CreateBody body = CreateBody.parse(raw);
         List<Case> requests = Vectors.cases(entry.list("requests"));
         assertThat(body.requests).hasSameSizeAs(requests);
-        for (int at = 0; at < requests.size(); at++) {
-            assertThat(body.requests.get(at)).isEqualTo(b64(requests.get(at).text("ciphertext_b64")));
-        }
+        each(entry, "requests", request ->
+                assertThat(body.requests.get(request.place())).isEqualTo(b64(request.text("ciphertext_b64"))));
         SealBlock alone = SealBlock.parse(utf8(entry.text("seal_block_json")));
         for (SealBlock seal : List.of(body.seal, alone)) {
             assertThat(seal.enc).isEqualTo(b64(entry.text("enc_b64")));
@@ -337,17 +406,13 @@ class SharedVectorsTest {
             return;
         }
         sealedAgain(entry, body, requests);
-        List<JsonElement> others = entry.list("bodies_that_must_not_open").asList();
-        assertThat(others).hasSize(12);
-        for (JsonElement other : others) {
-            JsonObject variant = other.getAsJsonObject();
-            List<byte[]> opened = Vectors.openCreate(utf8(variant.get("body_json").getAsString()),
-                    variant.get("owner").getAsString(), hex(recipient.get("private_hex").getAsString()));
-            JsonObject expect = variant.getAsJsonObject("expect");
+        each(entry, "bodies_that_must_not_open", variant -> {
+            List<byte[]> opened = Vectors.openCreate(utf8(variant.text("body_json")), variant.text("owner"),
+                    hex(recipient.get("private_hex").getAsString()));
+            JsonObject expect = variant.object("expect");
             assertThat(expect.get("opens").getAsBoolean()).isFalse();
-            assertThat(opened.indexOf(null)).as(variant.get("variant").getAsString())
-                    .isEqualTo(expect.get("first_failing_index").getAsInt());
-        }
+            assertThat(opened.indexOf(null)).as(variant.id()).isEqualTo(expect.get("first_failing_index").getAsInt());
+        });
     }
 
     /** With the randomness of the vector, the client makes the same bytes. */
@@ -441,7 +506,7 @@ class SharedVectorsTest {
         assertThat(Bytes.hex(Canonical.receipt(view.batchId, view.headerHash)))
                 .isEqualTo(entry.object("receipt").get("message_hex").getAsString());
         assertThat(Evidence.storedReceipt(view, receipt)).isEqualTo(receipt);
-        for (Case bad : Vectors.cases(entry.list("receipts_that_must_not_verify"))) {
+        each(entry, "receipts_that_must_not_verify", bad -> {
             byte[] message = Canonical.receipt(bad.text("batch_id"), bad.text("header_hash_hex"));
             assertThat(CryptoSupport.isSigned(Vectors.signing(bad.text("signing_key")), message,
                     b64(bad.text("receipt_b64")))).as(bad.id()).isFalse();
@@ -451,7 +516,7 @@ class SharedVectorsTest {
                 BatchView checked = checkedBy(named, bad.text("signing_key"));
                 refused("receipt_signature", () -> Evidence.storedReceipt(checked, bad.text("receipt_b64")));
             }
-        }
+        });
         JsonObject answer = new JsonObject();
         answer.addProperty("id", view.batchId);
         answer.addProperty("sealed", true);
@@ -464,19 +529,17 @@ class SharedVectorsTest {
             assertThat(accepted.receipt).isEqualTo(receipt);
         }
         refusals(entry, view);
-        for (Case bad : Vectors.cases(entry.list("handed_on_that_must_not_be_accepted"))) {
-            assertThat(outcome(view, 200, utf8(bad.text("handed_on_json")))).as(bad.id())
-                    .isEqualTo(bad.value().get("expect"));
-        }
-        for (Case twice : Vectors.cases(entry.list("answers_with_a_member_given_twice"))) {
-            assertThat(outcome(view, twice.text("answer").equals("409") ? 409 : 200, utf8(twice.text("json"))))
-                    .as(twice.id()).isEqualTo(twice.value().get("expect"));
-        }
+        each(entry, "handed_on_that_must_not_be_accepted", bad ->
+                assertThat(outcome(view, 200, utf8(bad.text("handed_on_json")))).as(bad.id())
+                        .isEqualTo(bad.value().get("expect")));
+        each(entry, "answers_with_a_member_given_twice", twice ->
+                assertThat(outcome(view, twice.text("answer").equals("409") ? 409 : 200, utf8(twice.text("json"))))
+                        .as(twice.id()).isEqualTo(twice.value().get("expect")));
         validationDetail(entry, view, other);
     }
 
     private static void refusals(Case entry, BatchView view) throws Exception {
-        for (Case refusal : Vectors.cases(entry.list("refusals"))) {
+        each(entry, "refusals", refusal -> {
             String stored = refusal.text("job_file_refusal_b64");
             assertThat(Bytes.hex(Canonical.refusal(view.batchId, view.headerHash, refusal.text("reason"))))
                     .isEqualTo(refusal.text("message_hex"));
@@ -488,17 +551,17 @@ class SharedVectorsTest {
                 assertThat(read.refusalReason).isEqualTo(refusal.text("reason"));
                 assertThat(read.refusal).isEqualTo(stored);
             }
-        }
-        for (Case bad : Vectors.cases(entry.list("refusal_signatures_that_must_not_verify"))) {
+        });
+        each(entry, "refusal_signatures_that_must_not_verify", bad -> {
             byte[] message = Canonical.refusal(bad.text("batch_id"), bad.text("header_hash_hex"), bad.text("reason"));
             assertThat(CryptoSupport.isSigned(Vectors.signing(bad.text("signing_key")), message, b64(bad.text("sig_b64"))))
                     .as(bad.id()).isFalse();
-        }
-        for (Case bad : Vectors.cases(entry.list("refusals_that_must_not_be_accepted"))) {
+        });
+        each(entry, "refusals_that_must_not_be_accepted", bad -> {
             BatchView checked = checkedBy(view, bad.text("signing_key"));
             refused(bad.object("expect").get("reason").getAsString(), bad.id(),
                     () -> Evidence.storedRefusal(checked, Bytes.base64(utf8(bad.text("json")))));
-        }
+        });
     }
 
     private static void validationDetail(Case entry, BatchView view, BatchView other) throws Exception {
@@ -516,24 +579,27 @@ class SharedVectorsTest {
         Opener opener = openerOf(entry.text("name"));
         Evidence verified = Evidence.detail(view, raw);
         if (opener != null) {
-            ApiAnswers.Detail shown = verified.openDetail(opener);
+            ApiAnswers.Detail shown = verified.readDetail(verified.openDetail(opener));
             assertThat(shown.index()).isEqualTo(detail.get("index").getAsInt());
             assertThat(shown.rule()).isEqualTo(detail.get("rule").getAsString());
             assertThat(shown.message()).isEqualTo(detail.get("message").getAsString());
         } else {
             inPart();
         }
-        for (Case bad : Vectors.cases(detail.get("details_that_must_not_be_shown"))) {
+        each(entry, "validation_detail.details_that_must_not_be_shown", bad -> {
             BatchView checked = bad.text("checked_by").equals("this_batch") ? view : other;
             String reason = bad.object("expect").get("reason").getAsString();
             byte[] given = utf8(bad.text("detail_json"));
             if (opener == null && reason.equals("detail_plaintext")) {
                 // Its signature holds. What is wrong in it would need X-Wing to open.
                 assertThat(Evidence.detail(checked, given).kind).as(bad.id()).isEqualTo(Evidence.Kind.DETAIL);
-                continue;
+                return;
             }
-            refused(reason, bad.id(), () -> Evidence.detail(checked, given).openDetail(opener));
-        }
+            refused(reason, bad.id(), () -> {
+                Evidence read = Evidence.detail(checked, given);
+                read.readDetail(read.openDetail(opener));
+            });
+        });
     }
 
     private static void detailPlaintext(Case entry) throws Exception {
@@ -566,7 +632,7 @@ class SharedVectorsTest {
         Evidence read = Evidence.ofCreate(view, status, body);
         Opener opener = openerOf(name);
         if (read.kind == Evidence.Kind.DETAIL) {
-            if (opener == null) { inPart(); } else { assertThat(read.openDetail(opener).rule()).isNotEmpty(); }
+            if (opener == null) { inPart(); } else { assertThat(read.readDetail(read.openDetail(opener)).rule()).isNotEmpty(); }
         }
         if (expect.has("code")) {
             assertThat(read.kind).isEqualTo(Evidence.Kind.UNSIGNED);
@@ -620,7 +686,7 @@ class SharedVectorsTest {
         assertThat(string(Schema.FINAL_SUMMARY.rebuild(StrictJson.read(utf8(summary)).value))).isEqualTo(summary);
         Map<String, String> answers = new LinkedHashMap<>();
         List<String> plaintexts = new ArrayList<>();
-        for (Case answer : Vectors.cases(entry.list("answers"))) {
+        each(entry, "answers", answer -> {
             JsonObject parts = parse(answer.text("returned_json"));
             answers.put("answer-" + answer.number("index"), answer.text("returned_json"));
             plaintexts.add(answer.text("plaintext"));
@@ -630,34 +696,43 @@ class SharedVectorsTest {
             assertThat(Bytes.hex(Canonical.answer(view.batchId, view.headerHash, answer.number("index"), view.parsed.count,
                     run, b64(parts.get("enc").getAsString()), b64(parts.get("ciphertext").getAsString()))))
                     .isEqualTo(answer.text("signature_message_hex"));
-            if (opener == null) { continue; }
+            if (opener == null) { return; }
             JsonObject hpke = answer.object("hpke");
             assertSchedule(new Hpke.Schedule(hex(hpke.get("shared_secret_hex").getAsString()), info), hpke);
-        }
+        });
         List<String> own = List.copyOf(answers.values());
         answers.putAll(Vectors.textMap(entry.object("extra_answers")));
+        each(entry, "extra_answers_hpke", hpke -> {
+            JsonObject extra = parse(answers.get(hpke.id()));
+            assertThat(extra.get("enc").getAsString()).isEqualTo(hpke.text("enc_b64"));
+            // The header of the other batch is not here.
+            if (opener == null || hpke.id().equals("answer-1-of-another-batch")) { return; }
+            assertSchedule(new Hpke.Schedule(hex(hpke.text("shared_secret_hex")), Canonical.answerInfo(view.batchId,
+                    view.headerHash, extra.get("index").getAsInt(), view.parsed.count, extra.get("run").getAsString())),
+                    hpke.value());
+        });
         Map<String, String> summaries = Vectors.textMap(entry.object("extra_summaries"));
         summaries.put("summary", summary);
-        for (Case check : Vectors.cases(entry.list("client_checks"))) {
+        each(entry, "client_checks", check -> {
             List<String> given = check.list("answers").asList().stream().map(name -> answers.get(name.getAsString())).toList();
             clientCheck(check, view, finishedRead(summaries.get(check.text("summary")), given), opener, plaintexts);
-        }
+        });
         ApiAnswers.FinishedRead expected = finishedRead(summary, own);
         assertThat(string(expected.summary)).isEqualTo(summary);
         for (String name : List.of("read_response_json", "read_response_out_of_order_json")) {
             ApiAnswers.FinishedRead read = finishedRead(utf8(entry.text(name)));
             assertThat(read).usingRecursiveComparison().isEqualTo(expected);
         }
-        for (Case twice : Vectors.cases(entry.list("reads_with_a_member_given_twice"))) {
+        each(entry, "reads_with_a_member_given_twice", twice -> {
             ApiAnswers.FinishedRead read = finishedRead(utf8(twice.text("json")));
             JsonObject expect = twice.object("expect");
             if (expect.get("accepted").getAsBoolean()) {
                 FinishedJob.check(read, view);
-                continue;
+                return;
             }
             assertThatThrownBy(() -> FinishedJob.check(read, view)).as(twice.id()).isInstanceOfSatisfying(
                     SealedFormatException.class, error -> assertThat(result(error)).isEqualTo(expect));
-        }
+        });
     }
 
     private static void clientCheck(Case check, BatchView view, ApiAnswers.FinishedRead read, Opener opener,
@@ -749,11 +824,11 @@ class SharedVectorsTest {
         byte[] valid = utf8(entry.text("valid_json"));
         assertThat(string(JsonText.ascii(schema.read(valid)))).isEqualTo(entry.text("valid_json"));
         assertThat(schema.rebuild(StrictJson.read(valid).value)).isEqualTo(valid);
-        for (Case variant : Vectors.cases(entry.list("invalid"))) {
+        each(entry, "invalid", variant -> {
             assertThat(variant.text("expect")).isEqualTo("refused");
             assertThatThrownBy(() -> schema.read(b64(variant.text("json_b64")))).as(variant.id())
                     .isInstanceOf(SealedFormatException.class);
-        }
+        });
         int limit = entry.number("limit");
         schema.requireSize(limit);
         refused("too_large", () -> schema.requireSize(limit + 1L));

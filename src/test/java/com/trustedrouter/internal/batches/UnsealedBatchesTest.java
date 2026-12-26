@@ -3,6 +3,7 @@ package com.trustedrouter.internal.batches;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -22,6 +23,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -193,6 +195,19 @@ class UnsealedBatchesTest {
                 InternalException.class, error -> assertThat(error.getStatusCode()).isEqualTo(502));
     }
 
+    @Test
+    void aCallThatIsEndedWhileItsRequestsAreReadTakesNoMoreOfThemAndSendsNothing() {
+        AtomicInteger taken = new AtomicInteger();
+        UnsealedBatch endless = batch()
+                .requests(CreateTest.endedAtTheThird(taken, () -> Thread.currentThread().interrupt())).build();
+        Throwable thrown = catchThrowable(() -> batches(options()).createUnsealed(endless));
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(thrown).isInstanceOfSatisfying(InternalException.class,
+                error -> assertThat(error.getStatusCode()).isEqualTo(499));
+        assertThat(taken).hasValue(3);
+        assertThat(server.getRequestCount()).isZero();
+    }
+
     // --- what is refused before anything is sent ------------------------------------------------------------------------
 
     private void refused(UnsealedBatch.Builder batch, String message) {
@@ -218,6 +233,10 @@ class UnsealedBatchesTest {
         String full = "requests[%d] does not fit: a create is at most 10 MiB";
         refused(batch(fine, ofLength(CreateBody.MAX_BYTES + 1)), String.format(full, 1));
         refused(batch(fine).model("\ud83d"), "the endpoint, the model or the pool cannot be sent as JSON");
+        for (JsonElement endless : PoolCreateTest.endless()) {
+            refused(orders().pool(BatchPool.builder().parameter("unit", endless).build()),
+                    "the endpoint, the model or the pool cannot be sent as JSON");
+        }
         BatchRequest third = ofLength(CreateBody.MAX_BYTES / 3);
         // An endless source ends at the first request that does not fit.
         refused(batch().requests(() -> new Iterator<BatchRequest>() {

@@ -8,10 +8,10 @@ import java.time.Duration;
 /**
  * A sealed batch, by its job file. {@link Batches#create(NewSealedBatch)} and {@link Batches#open(Path)} give it.
  *
- * <p>Every call reads the job file again, and it keeps to its own batch: when the file holds another one
- * by now, the call ends with {@link SealedJobFileException}. Interrupting the thread ends a call at once,
- * with {@link com.trustedrouter.errors.InternalException} and the status 499, and nothing more is sent for
- * it. Files that are written stay as they are.
+ * <p>The calls that can throw read the job file again, and they keep to this batch: when the file holds
+ * another one by now, the call ends with {@link SealedJobFileException}. Interrupting the thread ends a call
+ * that is using the network, with {@link com.trustedrouter.errors.InternalException} and the status 499, and
+ * nothing more is sent for it after that. A result key of yours that it is waiting for runs until it returns.
  */
 public final class SealedBatchJob {
     static final Duration READ_TIMEOUT = Duration.ofSeconds(60);
@@ -76,8 +76,8 @@ public final class SealedBatchJob {
      * unchecked, and its receipt is checked. Once it has ended, its signed summary alone is, and the
      * status is that summary's. Whether the answers are all there, and verify, is for {@link #results}.
      *
-     * @param timeout the time within which a read may start. The first one is always made, and one that is
-     *     under way is not cut short
+     * @param timeout the time within which a further read may start. It holds back no first one, and cuts none
+     *     short
      * @return what the read found
      * @throws SealedBatchReadException when no usable answer came
      * @throws SealedFormatException when the answer does not have its form, or its summary fails a check
@@ -90,15 +90,15 @@ public final class SealedBatchJob {
      * Reads the job until it has ended, and gives that status. ({@code Object} has the name {@code wait}.)
      * A job that ended as {@code expired} or {@code failed} is given like one that {@code completed}: what
      * became of each request is in its answer. Between reads the call pauses as the server suggests, for
-     * at most 60 seconds at a time. For a job made with {@code replaces}, each read is followed by one of
-     * the batch that it replaces.
+     * at most 60 seconds at a time. For a job made with {@code replaces}, the batch that it replaces is read
+     * as well.
      *
      * <p>A Pool order runs for at most its {@code finish_within} and 25 hours, counted from the create. The
      * summary normally comes right after the order's end, and later if the gateway was interrupted. When
      * the time is over first, call this again on the same job.
      *
-     * @param timeout the time within which a read may start. The first one is always made, and one that is
-     *     under way is not cut short
+     * @param timeout the time within which a further read may start. It holds back no first one, and cuts none
+     *     short
      * @return what the last read found
      * @throws SealedBatchReadException with the outcome {@code TIMEOUT} when the job had not ended in time,
      *     or when a read had no usable answer
@@ -128,8 +128,8 @@ public final class SealedBatchJob {
      * memory that this Java process may use ends with {@link SealedFormatException} and the reason
      * {@code too_large}: give the process more ({@code -Xmx}) and ask again.
      *
-     * @param timeout the time within which a read may start. The first one is always made, and one that is
-     *     under way is not cut short
+     * @param timeout the time within which a further read may start. It holds back no first one, and cuts none
+     *     short
      * @return the answers in the order of the requests
      * @throws SealedBatchReadException when the job has not ended, or no usable answer came
      * @throws SealedCheckException when the summary, the set of answers or a signature fails its check

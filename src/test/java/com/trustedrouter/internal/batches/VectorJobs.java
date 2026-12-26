@@ -278,11 +278,10 @@ final class VectorJobs {
             return;
         }
         List<SealedBatchResult> results = all(job.results());
-        List<Case> answers = Vectors.cases(entry.object("expect").get("answers"));
-        assertThat(results).hasSameSizeAs(answers);
-        for (int at = 0; at < answers.size(); at++) {
+        assertThat(results).hasSize(entry.number("count"));
+        SharedVectorsTest.each(entry, "expect.answers", answer -> {
+            int at = answer.place();
             SealedBatchResult result = results.get(at);
-            Case answer = answers.get(at);
             String plaintext = answer.text("plaintext");
             assertThat(result.getIndex()).isEqualTo(answer.number("index")).isEqualTo(at);
             assertThat(result.getCustomId()).isEqualTo(answer.text("custom_id"))
@@ -293,7 +292,7 @@ final class VectorJobs {
             assertThat(string(result.getPlaintext())).isEqualTo(plaintext);
             assertThat(orNull(result.getResponse())).isEqualTo(member(plaintext, "response"));
             assertThat(orNull(result.getError())).isEqualTo(member(plaintext, "error"));
-        }
+        });
         assertThat(results.stream().filter(result -> result.getError() != null).count())
                 .isEqualTo(entry.object("expect").get("failed").getAsLong());
     }

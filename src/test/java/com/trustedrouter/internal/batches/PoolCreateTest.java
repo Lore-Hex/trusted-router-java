@@ -188,6 +188,34 @@ class PoolCreateTest {
         assertThat(gateway.asked).isEmpty();
     }
 
+    /** Values that have no end, or a very late one. Nothing here may go through them, a message of an assertion neither. */
+    static List<JsonElement> endless() {
+        JsonObject itself = new JsonObject();
+        itself.add("a", itself);
+        JsonArray deep = new JsonArray();
+        for (int level = 0; level < 100_000; level++) {
+            JsonArray around = new JsonArray();
+            around.add(deep);
+            deep = around;
+        }
+        return List.of(itself, deep);
+    }
+
+    @Test
+    void aTermThatHasNoEndIsRefusedLikeAnyOther() {
+        for (JsonElement value : endless()) {
+            for (String name : List.of("unit", "min_privacy")) {
+                BatchPool pool = BatchPool.builder().maxPrice("85%").finishWithin("4h").onDeadline("cancel")
+                        .parameter(name, value).build();
+                assertThat(pool.toJson().get(name) == value).isTrue();
+                refused(name.equals("unit") ? "invalid_fields" : "invalid_value",
+                        () -> world.create(world.orders().model("professional").pool(pool)));
+            }
+        }
+        assertThat(gateway.asked).isEmpty();
+        assertThat(world.names()).isEmpty();
+    }
+
     @Test
     void theTermsAreThoseThatWereBuilt() throws Exception {
         BatchPool.Builder terms = BatchPool.builder().maxPrice("85%").finishWithin("4h").onDeadline("cancel");

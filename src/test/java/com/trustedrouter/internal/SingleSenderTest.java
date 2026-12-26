@@ -8,6 +8,7 @@ import com.trustedrouter.errors.InternalException;
 import com.trustedrouter.internal.SingleSender.Message;
 import com.trustedrouter.internal.SingleSender.Reply;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -305,6 +307,29 @@ class SingleSenderTest {
     }
 
     @Test
+    void anAnswerSaysWhetherItsBodyIsStillInACoding() throws Exception {
+        record Row(List<String> codings, boolean coded) {}
+        for (Row row : List.of(new Row(List.of(), false), new Row(List.of("identity"), false), new Row(List.of("Identity"), false),
+                new Row(List.of("gzip"), true), new Row(List.of("unit"), true), new Row(List.of("identity, gzip"), true),
+                new Row(List.of("identity", "identity"), true))) {
+            MockResponse answer = new MockResponse().setBody("{}");
+            row.codings.forEach(coding -> answer.addHeader("Content-Encoding", coding));
+            server.enqueue(answer);
+            Reply reply = sender(options()).send(Message.anonymousGet("/sealing-key", 10));
+            assertThat(reply.isCoded()).as("%s", row.codings).isEqualTo(row.coded);
+            assertThat(text(reply)).isEqualTo("{}");
+        }
+        // Where OkHttp asked for gzip by itself, it has decoded it.
+        Buffer packed = new Buffer();
+        try (var sink = Okio.buffer(new GzipSink(packed))) { sink.writeUtf8("{}"); }
+        server.enqueue(new MockResponse().setBody(packed).setHeader("Content-Encoding", "gzip"));
+        Reply decoded = sender(options()).send(read(10));
+        assertThat(text(decoded)).isEqualTo("{}");
+        assertThat(decoded.isCoded()).isFalse();
+        assertThat(Reply.none("unit").isCoded()).isFalse();
+    }
+
+    @Test
     void anAnswerOtherThan200HasALimitOfItsOwn() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(404).setBody("x".repeat(100)));
         assertThat(sender(options()).send(read(1000)).body()).hasSize(11);
@@ -387,6 +412,42 @@ class SingleSenderTest {
         }
         assertThat(begun).hasValue(0);
         assertThat(server.getRequestCount()).isZero();
+    }
+
+    /** The thread that waits for the exchange gets no turn until the cancel is over. */
+    @Test
+    void aCancelEndsTheExchangeItself() throws Exception {
+        Thread waiting = Thread.currentThread();
+        CountDownLatch over = new CountDownLatch(1);
+        AtomicBoolean ended = new AtomicBoolean();
+        Call call = (Call) Proxy.newProxyInstance(Call.class.getClassLoader(), new Class<?>[] {Call.class}, (proxy, method, given) -> {
+            assertThat(method.getName()).isEqualTo("cancel");
+            if (Thread.currentThread() == waiting) { over.await(20, TimeUnit.SECONDS); }
+            ended.set(true);
+            return null;
+        });
+        CompletableFuture<Boolean> endedByTheCancel = new CompletableFuture<>();
+        Transport.CancellationToken token = new Transport.CancellationToken();
+        Transport.bindCancellation(token);
+        try {
+            cancelled(catchThrowable(() -> SingleSender.exchanged(call, "unit", () -> {
+                token.cancel();
+                endedByTheCancel.complete(ended.get());
+                over.countDown();
+                return null;
+            }, 20_000)));
+            assertThat(endedByTheCancel.get(20, TimeUnit.SECONDS)).isTrue();
+
+            // An exchange that is over has nothing to end.
+            ended.set(false);
+            Transport.CancellationToken later = new Transport.CancellationToken();
+            Transport.bindCancellation(later);
+            assertThat(SingleSender.exchanged(call, "unit", () -> "made", 20_000)).isEqualTo("made");
+            later.cancel();
+            assertThat(ended).isFalse();
+        } finally {
+            Transport.clearCancellation();
+        }
     }
 
     @Test

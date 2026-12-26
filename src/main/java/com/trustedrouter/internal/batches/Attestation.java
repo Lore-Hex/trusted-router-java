@@ -51,7 +51,10 @@ final class Attestation {
     }
 
     /** What a token says that later steps use. */
-    record Claims(Times times, String imageDigest, String nonce) {}
+    record Claims(Times times, String imageDigest, String nonce) {
+        @Override
+        public String toString() { return "Claims"; }
+    }
 
     private Attestation() {}
 

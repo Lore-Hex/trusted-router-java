@@ -1,7 +1,7 @@
 package com.trustedrouter.batches;
 
 /**
- * A sealed create that did not end accepted. The job file stays where it is.
+ * A sealed create that did not end accepted. The library leaves the job file.
  *
  * <p>{@link #getOutcome()} says what is known after it.
  */
@@ -81,7 +81,7 @@ public class SealedCreateException extends SealedBatchException {
     }
 
     /**
-     * The job file, as the caller spelled its path. It stays where it is.
+     * The job file, as the caller spelled its path. The library leaves it.
      *
      * @return the path
      */

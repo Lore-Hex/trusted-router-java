@@ -149,10 +149,8 @@ final class FinishedJob {
     /** Check 4 of an answer that passed the others. */
     static byte[] open(ReturnedAnswer answer, BatchView view, Opener opener) throws IOException {
         byte[] info = Canonical.answerInfo(view.batchId, view.headerHash, answer.index, view.parsed.count, answer.run);
-        try {
-            return opener.open(answer.enc, info, answer.ciphertext);
-        } catch (SealedFormatException unopened) {
-            throw refused(4, "answer_open", "", answer.index);
-        }
+        byte[] plaintext = opener.open(answer.enc, info, answer.ciphertext);
+        if (plaintext == null) { throw refused(4, "answer_open", "", answer.index); }
+        return plaintext;
     }
 }

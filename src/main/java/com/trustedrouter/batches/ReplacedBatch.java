@@ -16,6 +16,8 @@ public final class ReplacedBatch implements Serializable {
     private final boolean jobFileFound;
     /** Serialized evidence. */
     private final String evidence;
+    /** Serialized flag: the answer about the batch was not looked at. */
+    private final boolean answerTooLarge;
 
     /**
      * Creates a ReplacedBatch.
@@ -25,14 +27,16 @@ public final class ReplacedBatch implements Serializable {
      * @param accepted whether something that its epoch signed was found
      * @param jobFileFound whether its job file is still there
      * @param evidence what was found, or null
+     * @param answerTooLarge whether the answer about it was too large to be looked at
      */
     public ReplacedBatch(String batchId, String jobFile, boolean accepted, boolean jobFileFound,
-                         String evidence) {
+                         String evidence, boolean answerTooLarge) {
         this.batchId = batchId;
         this.jobFile = jobFile;
         this.accepted = accepted;
         this.jobFileFound = jobFileFound;
         this.evidence = evidence;
+        this.answerTooLarge = answerTooLarge;
     }
 
     /**
@@ -57,7 +61,8 @@ public final class ReplacedBatch implements Serializable {
     public boolean isAccepted() { return accepted; }
 
     /**
-     * Whether its job file is still there. It alone opens that batch's answers.
+     * Whether its job file is still there. To open that batch's answers takes the file, and its result key as well if
+     * that was kept elsewhere.
      *
      * @return true when the file was found and holds that batch
      */
@@ -70,9 +75,18 @@ public final class ReplacedBatch implements Serializable {
      */
     public String getEvidence() { return evidence; }
 
+    /**
+     * Whether the gateway's answer about that batch was larger than a quarter of the memory that this Java process may
+     * use, so that nothing in it was looked at. That says nothing about whether the batch was accepted: give the
+     * process more ({@code -Xmx}) and refresh the job again.
+     *
+     * @return true when the last answer about it was too large
+     */
+    public boolean isAnswerTooLarge() { return answerTooLarge; }
+
     @Override
     public String toString() {
         return "ReplacedBatch{batchId=" + batchId + ", jobFile=" + jobFile + ", accepted=" + accepted
-                + ", jobFileFound=" + jobFileFound + ", evidence=" + evidence + '}';
+                + ", jobFileFound=" + jobFileFound + ", evidence=" + evidence + ", answerTooLarge=" + answerTooLarge + '}';
     }
 }

@@ -123,7 +123,9 @@ class JobFileTest {
         mismatched(SEALED, "not the hash of the header and enc", d -> d.addProperty("batch_id", "batch_" + "0".repeat(32)));
         mismatched(SEALED, "endpoint, model or count", d -> d.addProperty("endpoint", "/v1/other"));
         mismatched(SEALED, "endpoint, model or count", d -> d.addProperty("model", "other"));
-        mismatched(SEALED, "endpoint, model or count", d -> d.addProperty("count", 2));
+        for (long count : new long[] {2, 4, 1L << 31, (1L << 32) + 3}) {
+            mismatched(SEALED, "endpoint, model or count", d -> d.addProperty("count", count));
+        }
         String seed = Bytes.base64(new byte[32]);
         String publicHalf = Bytes.base64(Opener.publicOf(Suite.X25519, new byte[32]));
         mismatched(SEALED, "the result key is not the header's", d -> {

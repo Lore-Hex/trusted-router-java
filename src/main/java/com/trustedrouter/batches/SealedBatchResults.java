@@ -20,8 +20,11 @@ import java.util.NoSuchElementException;
  *
  * <p>An answer that does not open ends the reading at that answer: {@link #read()} throws {@link
  * SealedCheckException} with check 4. A {@code for} loop cannot throw it as it is, so there it is the
- * cause of an {@link UncheckedIOException}. An answer is never left out: after a failure the next call
- * comes to the same answer again. An unchecked exception of your own result key goes on as it is.
+ * cause of an {@link UncheckedIOException}. An unchecked exception of your own result key goes on as it is.
+ *
+ * <p>The first failure, whatever it was, is the end of these results. A loop has nothing more to go through
+ * then, and {@link #read()} throws the same error again, never null, so that a reading that broke off does
+ * not look like one that came to its end. To try once more, ask the job for its {@code results()} again.
  */
 public final class SealedBatchResults implements Iterable<SealedBatchResult> {
     /** Opens one answer of a set that has been checked. */
@@ -40,6 +43,8 @@ public final class SealedBatchResults implements Iterable<SealedBatchResult> {
     private final Source source;
     private int position;
     private boolean taken;
+    /** What ended the reading before the last answer, or null. */
+    private Throwable failure;
 
     /**
      * Creates a SealedBatchResults.
@@ -58,20 +63,35 @@ public final class SealedBatchResults implements Iterable<SealedBatchResult> {
      * @return the answer, or null after the last one
      * @throws SealedCheckException when the answer does not open
      * @throws com.trustedrouter.errors.InternalException with the status 499 when the thread was interrupted
-     * @throws IOException when a result key that is kept elsewhere failed
+     * @throws IOException when a result key that is kept elsewhere failed. After any failure each further call
+     *     throws the same error
      */
     public SealedBatchResult read() throws IOException {
+        if (failure != null) { throwAgain(); }
         if (position >= count) { return null; }
-        SealedBatchResult result = source.open(position);
-        position++;
-        return result;
+        try {
+            SealedBatchResult result = source.open(position);
+            position++;
+            return result;
+        } catch (Throwable first) {
+            failure = first;
+            throw first;
+        }
+    }
+
+    private void throwAgain() throws IOException {
+        if (failure instanceof IOException checked) { throw checked; }
+        if (failure instanceof RuntimeException unchecked) { throw unchecked; }
+        if (failure instanceof Error error) { throw error; }
+        // Kotlin declares no exceptions, so a result key written in it can have thrown one that this method cannot.
+        throw new IllegalStateException("the reading has ended", failure);
     }
 
     /**
      * The answers that have not been read yet. It can be asked for once.
      *
      * @return an iterator whose {@code next} throws an {@link UncheckedIOException} where {@link #read()}
-     *     throws its cause
+     *     throws its cause, and which has nothing more after that
      * @throws IllegalStateException when it was asked for before
      */
     @Override
@@ -81,7 +101,7 @@ public final class SealedBatchResults implements Iterable<SealedBatchResult> {
         return new Iterator<SealedBatchResult>() {
             @Override
             public boolean hasNext() {
-                return position < count;
+                return failure == null && position < count;
             }
 
             @Override

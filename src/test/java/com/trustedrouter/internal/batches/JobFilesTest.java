@@ -227,6 +227,49 @@ class JobFilesTest {
         assertThat(names()).containsExactly("orders.sealed.json");
     }
 
+    /** Another job's file has the name at each look at it, and this job's own file has it when it is first opened. */
+    @Test
+    void aJobFileThatHasTheNameOnlyWhileItIsReadTakesNoOthersPlace() throws Exception {
+        JobPlace place = JobPlace.of(file);
+        byte[] enc = job.view.enc.clone();
+        enc[0] ^= 1;
+        JobFile other = JobFile.sealed(new BatchView(job.view.header, enc, job.view.epoch, job.view.signingKey), job.resultKey,
+                job.sealNotAfter, job.openNotAfter, job.evidence, job.body, null, job.customIds);
+        assertThat(other.view.batchId).isNotEqualTo(job.view.batchId);
+        assertThat(other.encode()).hasSameSizeAs(job.encode());
+        FILES.writeNew(place, job.checkedBytes());
+        Path own = folder.resolve("own");
+        Path others = Files.write(folder.resolve("others"), other.encode());
+        JobFiles files = new JobFiles(new Disk() {
+            private boolean written;
+            private boolean opened;
+
+            @Override
+            void sync(FileChannel channel) throws IOException {
+                super.sync(channel);
+                Files.move(file, own);
+                Files.move(others, file);
+                written = true;
+            }
+
+            @Override
+            byte[] content(Path name, int size) throws IOException {
+                if (!written || opened) { return super.content(name, size); }
+                opened = true;
+                Files.move(file, others);
+                Files.move(own, file);
+                byte[] data = super.content(name, size);
+                Files.move(file, own);
+                Files.move(others, file);
+                return data;
+            }
+        });
+        refusedAt(file, "job_file_invalid", "stays in place",
+                () -> files.update(place, job.view.batchId, current -> current.accepted(null)));
+        assertThat(file).hasBinaryContent(other.encode());
+        assertThat(names()).containsExactly("orders.sealed.json", "own");
+    }
+
     @Test
     void aJobFileThatKeepsChangingIsLeftToTheOtherProgram() throws Exception {
         JobPlace place = JobPlace.of(file);

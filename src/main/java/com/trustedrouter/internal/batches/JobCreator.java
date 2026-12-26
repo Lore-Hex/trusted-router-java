@@ -15,7 +15,7 @@ import java.util.List;
 
 /**
  * Makes a sealed batch: checks the sealing key, seals, puts the stored body and the job file in place, and only
- * then sends. A check that fails leaves no file and sends nothing.
+ * then sends. After a check that fails neither file has its name, and no batch is sent.
  */
 final class JobCreator {
     private static final List<Suite> SUITES = List.of(Suite.X25519);
@@ -45,9 +45,10 @@ final class JobCreator {
         private final List<String> customIds = new ArrayList<>();
         private long held;
 
-        /** Goes through the caller's requests once. */
-        Requests(Iterable<RequestItem> given) throws SealedFormatException {
+        /** Goes through the caller's requests once, and no further when the call is ended from outside. */
+        Requests(Iterable<RequestItem> given, Machine machine) throws IOException {
             for (RequestItem item : given) {
+                machine.requireRunning();
                 int index = sizes.size();
                 if (index >= Header.MAX_REQUESTS) {
                     throw invalid("more than " + Header.MAX_REQUESTS + " requests", null);
@@ -160,6 +161,9 @@ final class JobCreator {
             throw new SealingKeyException("the sealing key could not be fetched: " + got + "; nothing was sealed",
                     "sealing_key_unavailable", 1);
         }
+        if (reply.isCoded()) {
+            throw Check.refuse(1, "invalid_envelope", "the /sealing-key answer has a content coding, and none was asked for");
+        }
         return checker.check(reply.body(), machine.now(), SUITES);
     }
 
@@ -219,7 +223,7 @@ final class JobCreator {
         checker.ready();
         JobFile.ResultKey resultKey = resultKey(batch.resultKey);
         machine.requireRunning(); // the requests may come from something that can be read only once
-        Requests requests = new Requests(batch.requests);
+        Requests requests = new Requests(batch.requests, machine);
         Draft draft = new Draft(owner, endpoint, model, pool, resultKey, requests, Hpke.randomBytes(machine.random(), 16));
         draft.requireFitting();
 
@@ -347,7 +351,12 @@ final class JobCreator {
             requireSynced(folder.disk.syncFolder(place.file()), place, "This call sent nothing");
             return sender.send(place, job, stored.data, external, allowed, false);
         }
-        JobReader.Proof found = reader.proofOf(job.view);
+        JobReader.Proof found;
+        try {
+            found = reader.proofOf(job.view);
+        } catch (SealedFormatException tooLarge) {
+            throw CreateErrors.notRead("the stored body is gone, so the create cannot be sent again", place.given());
+        }
         if (found == null) { throw CreateErrors.bodyGone(place.given()); }
         return folder.accept(place, job, found.receipt());
     }

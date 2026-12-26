@@ -41,6 +41,7 @@ import com.trustedrouter.internal.Transport;
 import java.io.InputStream;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
@@ -539,10 +540,10 @@ public final class TrustedRouterAsyncClient {
             future.setRunner(Thread.currentThread());
             Transport.bindCancellation(token);
             try {
-                future.complete(supplier.call());
+                future.end(supplier.call(), null);
             } catch (Exception | Error error) {
                 // Whoever waits for the future would wait for ever if an Error did not end it.
-                future.completeExceptionally(new CompletionException(error));
+                future.end(null, error);
             } finally {
                 // Transport returns as soon as response headers arrive, but
                 // buffered endpoint suppliers decode the body afterwards.
@@ -560,9 +561,32 @@ public final class TrustedRouterAsyncClient {
         private final Transport.CancellationToken token;
         private Thread runner;
         private boolean interrupted;
+        /** Which came first: the end of the call, or a cancel. The other one changes nothing any more. */
+        private boolean over;
+        private boolean cancelled;
 
         private CancellableFuture(Transport.CancellationToken token) {
             this.token = token;
+        }
+
+        private synchronized boolean cancelsTheCall() {
+            cancelled = cancelled || (!over && !isDone());
+            return cancelled;
+        }
+
+        private synchronized boolean endsUncancelled() {
+            over = true;
+            return !cancelled;
+        }
+
+        /** The runner itself calls it, with what the call gave or with its error. */
+        private void end(T result, Throwable error) {
+            if (!endsUncancelled()) {
+                completeExceptionally(new CancellationException());
+            } else if (error == null ? complete(result) : completeExceptionally(new CompletionException(error))) {
+                return;
+            }
+            token.cancel(); // Nobody gets what the call gave, and a stream would stay open.
         }
 
         synchronized void setRunner(Thread value) { runner = value; }
@@ -582,12 +606,11 @@ public final class TrustedRouterAsyncClient {
 
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
-            boolean cancelled = super.cancel(mayInterruptIfRunning);
-            if (cancelled) {
-                token.cancel();
-                if (mayInterruptIfRunning) { interruptRunner(); }
-            }
-            return cancelled;
+            // The call first, then the future: whoever sees it cancelled can count on nothing more being sent.
+            if (cancelsTheCall()) { token.cancel(); }
+            boolean done = super.cancel(mayInterruptIfRunning);
+            if (done && mayInterruptIfRunning) { interruptRunner(); }
+            return done;
         }
     }
 }

@@ -3,12 +3,11 @@ package com.trustedrouter.internal.batches;
 import com.trustedrouter.batches.Batches;
 import com.trustedrouter.internal.SingleSender.Reply;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.FileSystemException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.function.BiPredicate;
 
@@ -57,17 +56,24 @@ final class Ending extends Disk {
     }
 
     @Override
-    void create(Path file) throws IOException {
+    FileChannel create(Path file) throws IOException {
         step("before the file " + shown(file));
-        super.create(file);
-        step("after the file " + shown(file));
+        FileChannel made = super.create(file);
+        try {
+            step("after the file " + shown(file));
+        } catch (Ended ended) {
+            made.close(); // as the system does
+            throw ended;
+        }
+        return made;
     }
 
     @Override
-    void write(Path file, byte[] data) throws IOException {
+    void write(FileChannel file, byte[] data) throws IOException {
         step("before the content");
-        Files.write(file, Arrays.copyOf(data, data.length / 2));
+        file.write(ByteBuffer.wrap(data, 0, data.length / 2));
         step("in the middle of the content");
+        file.position(0);
         super.write(file, data);
         step("after the content");
     }

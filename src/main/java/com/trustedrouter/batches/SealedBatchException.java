@@ -48,8 +48,8 @@ public class SealedBatchException extends TrustedRouterException {
     }
 
     /**
-     * A short stable word for the rule or the answer that stopped the call. It is the same word in
-     * every TrustedRouter SDK.
+     * A short stable word for the rule or the answer that stopped the call. The TrustedRouter SDKs have
+     * the same words, but for a few cases that only one of them has.
      *
      * @return the reason
      */
@@ -67,7 +67,8 @@ public class SealedBatchException extends TrustedRouterException {
     }
 
     /**
-     * The sealing key could not be got or checked, so nothing was sealed or sent, and no file was left.
+     * The sealing key could not be got or checked, so no batch was sent, and neither of its files got its
+     * name. An empty temporary file can stay beside them when it cannot be removed.
      *
      * <p>{@link #getStep()} is the step of the check that refused: 1 the answer that carries the key,
      * 2 the attestation token, 3 the token's binding to the key document, 4 the signed custody list,

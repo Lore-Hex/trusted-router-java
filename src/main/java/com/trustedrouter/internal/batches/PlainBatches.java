@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.trustedrouter.errors.InternalException;
 import com.trustedrouter.errors.InvalidResponseException;
 import com.trustedrouter.errors.TrustedRouterException;
+import com.trustedrouter.internal.SingleSender;
 import com.trustedrouter.internal.Transport;
 import com.trustedrouter.internal.WireShape;
 import java.io.ByteArrayOutputStream;
@@ -37,7 +38,8 @@ final class PlainBatches {
     }
 
     /** The body of a create, with each request as it was written when it was made. No more than a create can hold is kept. */
-    private static byte[] body(String endpoint, String model, Iterable<RequestItem> requests, JsonObject pool) {
+    private static byte[] body(String endpoint, String model, Iterable<RequestItem> requests, JsonObject pool)
+            throws InternalException {
         JsonObject before = new JsonObject();
         before.addProperty("endpoint", endpoint);
         before.addProperty("model", model);
@@ -49,6 +51,7 @@ final class PlainBatches {
         out.writeBytes(Bytes.ascii(",\"requests\":["));
         int index = 0;
         for (RequestItem item : requests) {
+            SingleSender.requireRunning(); // the caller's own code can have taken long to give it
             if (item == null) { throw refused(index, " is null"); }
             if (item.text == null && !item.tooLong) { throw refused(index, " has a body that JSON cannot say"); }
             if (item.tooLong || out.size() + (index == 0 ? 2L : 3L) + item.text.length > CreateBody.MAX_BYTES) {

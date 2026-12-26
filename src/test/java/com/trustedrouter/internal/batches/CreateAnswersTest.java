@@ -340,6 +340,33 @@ class CreateAnswersTest {
         }
     }
 
+    /** Over the limit nobody looks at it, so it is not known that nothing signed was found. Nothing is written then. */
+    @Test
+    void aReadAfterARefusalThatIsTooLargeLeavesTheOutcomeOpen() throws Exception {
+        for (int over = 0; over < 2; over++) {
+            anotherWorld(over);
+            int more = over;
+            refusesOnce();
+            gateway.readAnswers.add((body, view) -> {
+                Reply found = reply(200, gateway.finished(world.held()));
+                gateway.readLimit = found.body().length - more;
+                return found;
+            });
+            if (over == 0) {
+                assertThat(world.create().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+                continue;
+            }
+            uncertain(world, "too_large", 200, "an instance that holds the sealing key refused the batch, under its signature "
+                    + "(seal_window_closed). The batch may exist and may have run: the gateway's answer to a read of it by its id "
+                    + "is larger than a quarter of the memory that this Java process may use, so nothing in it was looked at. Give "
+                    + "the process more (-Xmx) and refresh() the job before you seal its requests again with `replaces`, or a "
+                    + "second batch may run and be charged beside it.", world::create);
+            stays("sealed");
+            assertThat(world.stored().has("refusal")).isFalse();
+            assertThat(gateway.asked).containsExactly(KEY, CREATE, read(world.held()));
+        }
+    }
+
     // --- a request that is not valid -------------------------------------------------------------------------------------
 
     private static final String DETAIL = "{\"index\":1,\"rule\":\"unit_rule\",\"message\":\"messages must not be empty\"}";
@@ -403,6 +430,21 @@ class CreateAnswersTest {
             Throwable thrown = catchThrowable(() -> world.create(world.orders().resultKey(key)));
             assertThat(Thread.interrupted()).isTrue();
             assertThat(thrown).as(gives).isInstanceOf(InternalException.class).hasMessage("TrustedRouter request cancelled");
+            stays("sealed");
+        }
+    }
+
+    @Test
+    void whatTheCallersOwnKeyThrowsAtADetailGoesOutAsItIs() throws Exception {
+        int number = 0;
+        for (Exception own : JobReadsTest.FailsOnce.OWN) {
+            anotherWorld(number++);
+            gateway.createAnswers.add((body, view) -> {
+                StandInGateway.Job job = gateway.open(body);
+                return StandInGateway.detail(job, DETAIL, job.by, Holder.AS_IT_IS);
+            });
+            ExternalResultKey key = new JobReadsTest.FailsOnce(own);
+            assertThat(catchThrowable(() -> world.create(world.orders().resultKey(key)))).isSameAs(own);
             stays("sealed");
         }
     }
@@ -577,6 +619,25 @@ class CreateAnswersTest {
         assertThat(world.stored().get("receipt")).isEqualTo(seal(world.held()).get("receipt"));
     }
 
+    @Test
+    void withTheBodyGoneAReadThatIsTooLargeLeavesTheOutcomeOpen() throws Exception {
+        lostAfterItWasStored(world.orders());
+        Files.delete(world.body());
+        byte[] file = Files.readAllBytes(world.file());
+        Reply found = reply(200, gateway.finished(world.held()));
+        gateway.readAnswers.addAll(List.of(always(found), always(found)));
+        gateway.readLimit = found.body().length - 1;
+        SealedCreateException error = uncertain(world, "too_large", 200, "the stored body is gone, so the create cannot be sent "
+                + "again. The batch may exist and may have run: the gateway's answer to a read of it by its id is larger",
+                world::again);
+        assertThat(error).hasMessageEndingWith("The library removes neither the job file nor the stored body");
+        assertThat(world.file()).hasBinaryContent(file);
+        assertThat(world.names()).containsExactly("orders.sealed.json");
+        gateway.readLimit++;
+        assertThat(world.again().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(gateway.bodies).hasSize(1);
+    }
+
     private void notSent(byte[] data, String reason, String text) throws IOException {
         Files.write(world.body(), data);
         int before = gateway.asked.size();
@@ -735,6 +796,45 @@ class CreateAnswersTest {
         });
         world.create();
         assertThat(Files.readString(world.body())).isEqualTo("mine");
+    }
+
+    /** {@code then} comes when the stored body has left its name, and before the create gives its job. */
+    private void whenTheBodyGoes(ThrowingCallable then) {
+        world.time.disk = new Disk() {
+            @Override
+            void move(Path from, Path to) throws IOException {
+                super.move(from, to);
+                if (from.equals(world.body())) { assertThat(catchThrowable(then)).isNull(); }
+            }
+        };
+    }
+
+    @Test
+    void theJobThatACreateGivesIsTheOneOfItsFileAtTheEnd() throws Exception {
+        for (int row = 0; row < 4; row++) {
+            anotherWorld(row);
+            Path first = world.sealed("first.json", World.ORDERS, null, null, null).job().getJobFile();
+            byte[] another = Files.readAllBytes(first);
+            NewSealedBatch.Builder batch = world.orders().replaces(first);
+            boolean isNew = row % 2 == 0;
+            if (!isNew) { lostAfterItWasStored(batch); }
+            if (row < 2) {
+                whenTheBodyGoes(() -> {
+                    JsonObject changed = world.stored();
+                    assertThat(changed.remove("replaces")).isNotNull();
+                    Files.write(world.file(), Holder.json(changed));
+                });
+                SealedBatchJob job = isNew ? world.create(batch) : world.again();
+                gateway.asked.clear();
+                assertThat(job.refresh().getReplaced()).isNull();
+                assertThat(gateway.asked).containsExactly("GET /api/beta/batches/" + job.getId());
+            } else {
+                whenTheBodyGoes(() -> Files.write(world.file(), another));
+                refused("job_file_changed", () -> {
+                    if (isNew) { world.create(batch); } else { world.again(); }
+                });
+            }
+        }
     }
 
     /** Only a number of its own tells that it is another file, and Windows gives none. There it goes with the body. */

@@ -24,12 +24,14 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -173,6 +175,51 @@ class ClientBatchesTest {
         Error own = new StackOverflowError("unit");
         assertThat(failure(batches.createUnsealed(UnsealedBatch.builder().endpoint(World.ENDPOINT).model(World.MODEL)
                 .requests(() -> { throw own; }).build()))).isSameAs(own);
+    }
+
+    @Test
+    void aFutureThatIsCancelledBeforeItsCallBeginsSendsNothing() throws Exception {
+        world.sealed();
+        byte[] before = Files.readAllBytes(world.file());
+        List<Runnable> waiting = new ArrayList<>();
+        CompletableFuture<AsyncSealedBatchJob> future = client(waiting::add).async().batches().create(world.file());
+        assertThat(waiting).hasSize(1);
+        assertThat(future.cancel(false)).isTrue();
+        waiting.get(0).run();
+        assertThat(catchThrowable(() -> got(future))).isInstanceOf(CancellationException.class);
+        assertThat(server.lines()).isEmpty();
+        assertThat(world.file()).hasBinaryContent(before);
+    }
+
+    /** A handler of the future runs while it is being cancelled. It lets the call go on, and waits for its end. */
+    @Test
+    void whoeverSeesTheFutureCancelledCanCountOnNothingMoreBeingSent() throws Exception {
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        CompletableFuture<Void> left = new CompletableFuture<>();
+        AtomicInteger taken = new AtomicInteger();
+        UnsealedBatch batch = UnsealedBatch.builder().endpoint(World.ENDPOINT).model(World.MODEL)
+                .requests(CreateTest.endedAtTheThird(taken, () -> {
+                    reading.countDown();
+                    try {
+                        goOn.await(20, TimeUnit.SECONDS);
+                    } catch (InterruptedException impossible) {
+                        throw new AssertionError(impossible);
+                    }
+                })).build();
+        CompletableFuture<JsonObject> future = client(call -> new Thread(() -> {
+            call.run();
+            left.complete(null);
+        }).start()).async().batches().createUnsealed(batch);
+        assertThat(reading.await(20, TimeUnit.SECONDS)).isTrue();
+        future.whenComplete((made, error) -> {
+            goOn.countDown();
+            left.join();
+        });
+        assertThat(future.cancel(false)).isTrue();
+        assertThat(left).isDone();
+        assertThat(taken).as("requests that were taken").hasValue(3);
+        assertThat(server.lines()).isEmpty();
     }
 
     @Test

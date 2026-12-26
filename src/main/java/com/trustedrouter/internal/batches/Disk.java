@@ -74,13 +74,14 @@ class Disk {
         }
     }
 
-    private interface Step<T> {
+    interface Step<T> {
         T run() throws IOException;
     }
 
     Disk() {}
 
-    private static <T> T whole(Step<T> step) throws IOException {
+    /** Makes a step whole: again from its start for as long as an interrupt breaks it off. */
+    static <T> T whole(Step<T> step) throws IOException {
         boolean interrupted = Thread.interrupted();
         try {
             while (true) {
@@ -107,25 +108,27 @@ class Disk {
         return file.resolveSibling("." + file.getFileName() + "." + Bytes.hex(random) + ".tmp");
     }
 
-    /** An empty file for its owner only. It fails when anything has the name. */
-    void create(Path file) throws IOException {
+    /**
+     * A new file for its owner only, open for writing. It fails when anything has the name. No file is ever opened by
+     * its name to be written: what has the name by then can be another one.
+     */
+    FileChannel create(Path file) throws IOException {
         FileAttribute<?>[] mode = file.getFileSystem().supportedFileAttributeViews().contains("posix")
                 ? new FileAttribute<?>[] {PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))}
                 : new FileAttribute<?>[0];
-        Files.createFile(file, mode);
+        return FileChannel.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), mode);
     }
 
-    /** Writes the whole content of a file that is there, and syncs it. */
-    void write(Path file, byte[] data) throws IOException {
-        whole(() -> {
-            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE,
-                    StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
-                ByteBuffer left = ByteBuffer.wrap(data);
-                while (left.hasRemaining()) { channel.write(left); }
-                sync(channel);
-            }
-            return null;
-        });
+    /** Takes a name, with an empty file. It fails when anything has the name. */
+    private void take(Path file) throws IOException {
+        create(file).close();
+    }
+
+    /** Writes the whole content of a new file, and syncs it. */
+    void write(FileChannel file, byte[] data) throws IOException {
+        ByteBuffer left = ByteBuffer.wrap(data);
+        while (left.hasRemaining()) { file.write(left); }
+        sync(file);
     }
 
     void sync(FileChannel channel) throws IOException {
@@ -140,6 +143,15 @@ class Disk {
     /** Moves a file in one step. Whatever has the other name is replaced. */
     void move(Path from, Path to) throws IOException {
         Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    /** For a file of which nothing is wanted any more. */
+    static void closeQuietly(FileChannel file) {
+        try {
+            file.close();
+        } catch (IOException left) {
+            return;
+        }
     }
 
     void removeQuietly(Path file) {
@@ -200,7 +212,7 @@ class Disk {
             throw taken;
         } catch (IOException | UnsupportedOperationException noLinks) {
             // The file system has no hard links, or the next step finds what is wrong.
-            create(file);
+            take(file);
         }
         try {
             move(temporary, file);
@@ -211,8 +223,12 @@ class Disk {
     }
 
     /**
-     * A regular file of at most {@code limit} bytes. The JDK cannot look at an open file, so its name is
-     * looked at before and after: another file there, or a change while it is read, gives nothing.
+     * A regular file of at most {@code limit} bytes. The JDK cannot look at an open file. So the name is looked at
+     * before and after, and the content is read twice: another file there, or a change while it is read, gives nothing.
+     *
+     * <p>That makes the moment smaller in which the bytes of one file could pass for those of another, and no more: a
+     * file that has the name for both readings, and at neither look, is taken for the one that was looked at. A program
+     * that works on the same job file at the same time is excluded by what the job file asks of its users, not by this.
      */
     Read read(Path file, int limit) {
         try {
@@ -220,7 +236,8 @@ class Disk {
             if (!named.isRegular) { return new Read(Kind.UNFIT, null, null); }
             if (named.size > limit) { return new Read(Kind.TOO_LARGE, null, null); }
             byte[] data = whole(() -> content(file, (int) named.size));
-            boolean unchanged = data.length == named.size && named.isUnchanged(look(file));
+            boolean unchanged = data.length == named.size
+                    && Arrays.equals(data, whole(() -> content(file, (int) named.size))) && named.isUnchanged(look(file));
             return unchanged ? new Read(Kind.READ, data, named) : new Read(Kind.UNFIT, null, null);
         } catch (NoSuchFileException missing) {
             return new Read(Kind.MISSING, null, null);
@@ -249,7 +266,7 @@ class Disk {
         Path temporary = temporaryName(file);
         // The name is taken first, so that the move cannot replace anything. Not on Windows, where a file cannot be
         // moved over one that another program has open. The name is random there too.
-        if (!isWindows()) { create(temporary); }
+        if (!isWindows()) { take(temporary); }
         try {
             move(file, temporary);
         } catch (IOException failed) {

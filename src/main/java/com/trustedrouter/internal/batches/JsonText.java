@@ -13,7 +13,9 @@ import java.util.Map;
 
 /**
  * Writes JSON in one compact spelling: no white space, members as they stand, and only the escapes that
- * JSON needs. It is the spelling of JavaScript's {@code JSON.stringify}, which every client writes.
+ * JSON needs. What a format of sealed batches fixes is the same bytes in every client. The caller's own JSON
+ * is written the Java way: a number as it was given ({@code 1.0} stays {@code 1.0}, and one that no double
+ * holds stays too), and the members in the caller's order.
  *
  * <p>A value can come from the caller's program, so it can hold a number that JSON does not have, or have
  * no end (an object that holds itself). Such a value is refused, and the refusal says nothing of it. No

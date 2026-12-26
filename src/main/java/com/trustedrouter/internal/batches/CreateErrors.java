@@ -17,6 +17,10 @@ final class CreateErrors {
     private static final String MAY_EXIST = "The batch may exist and may be running. The job file is kept as it is with the "
             + "stored body: create it again from the job file (the same bytes), refresh it, or seal the requests again with "
             + "`replaces` (then a second batch may run and be charged beside the first).";
+    /** Of a batch whose answer nobody has looked at. */
+    static final String TOO_LARGE = "the gateway's answer to a read of it by its id is larger than a quarter of the memory "
+            + "that this Java process may use, so nothing in it was looked at. Give the process more (-Xmx) and refresh() the "
+            + "job";
     /** What the gateway takes in a sealed Pool order, by the name that its answer has for the member. */
     private static final Map<String, String> TERMS = Map.of(
             "model", "A Pool order takes a grade as its model: \"advanced\", \"professional\" or \"efficient\", with or "
@@ -53,6 +57,13 @@ final class CreateErrors {
                 + "signature (" + refusalReason + "), and a read of the batch by its id found nothing that the epoch signed. "
                 + "The library stops and does not seal again. The batch may exist all the same if an earlier attempt got "
                 + "through. " + MAY_EXIST, refusalReason, jobFile, 409);
+    }
+
+    /** The read that was to settle the outcome gave an answer over the limit. */
+    static SealedCreateException notRead(String before, String jobFile) {
+        return new SealedCreateUncertainException(before + ". The batch may exist and may have run: " + TOO_LARGE
+                + " before you seal its requests again with `replaces`, or a second batch may run and be charged beside it. "
+                + "The library removes neither the job file nor the stored body", "too_large", jobFile, 200, null);
     }
 
     static SealedCreateException rejected(ApiAnswers.Detail detail, String jobFile) {
@@ -130,8 +141,8 @@ final class CreateErrors {
     // --- before a send ----------------------------------------------------------------------------------------------
 
     /**
-     * No batch is sent while a crash could still take the job's files away: the job file alone opens what comes
-     * back.
+     * No batch is sent while a crash could still take the job's files away: without the job file nothing here opens
+     * what comes back.
      */
     static SealedCreateException notSynced(String words, String sent, String jobFile) {
         return stoppedHere("the folder of the job file could not be synced (" + words + "), so its files might not outlast a "

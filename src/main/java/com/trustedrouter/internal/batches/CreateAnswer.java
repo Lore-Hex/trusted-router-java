@@ -40,6 +40,9 @@ record CreateAnswer(Kind kind, String reason, String detail, String signed, Stri
         return status == 429 || status >= 500;
     }
 
+    @Override
+    public String toString() { return "CreateAnswer[" + kind + ']'; }
+
     static CreateAnswer of(Reply reply, BatchView view) throws IOException {
         if (!reply.isAnswer()) { return uncertain("no_answer", Codes.describe(reply)); }
         int status = reply.status();

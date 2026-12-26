@@ -11,7 +11,14 @@ public final class BatchPool {
     private final JsonObject terms;
 
     private BatchPool(Builder builder) {
-        terms = builder.terms.deepCopy();
+        terms = copy(builder.terms);
+    }
+
+    /** The names, with the same values: a value of the caller's can have any depth, or no end. */
+    private static JsonObject copy(JsonObject terms) {
+        JsonObject copy = new JsonObject();
+        terms.entrySet().forEach(term -> copy.add(term.getKey(), term.getValue()));
+        return copy;
     }
 
     /**
@@ -24,9 +31,9 @@ public final class BatchPool {
     /**
      * The terms as they are sent.
      *
-     * @return a copy
+     * @return a new object with the same values
      */
-    public JsonObject toJson() { return terms.deepCopy(); }
+    public JsonObject toJson() { return copy(terms); }
 
     /** Builds the terms of a Pool order. */
     public static final class Builder {
@@ -70,11 +77,11 @@ public final class BatchPool {
          * A term by its name on the wire. A sealed order refuses one that it does not know.
          *
          * @param name the name
-         * @param value the value
+         * @param value the value. It is not copied, so leave an array or an object as it is until the order is made
          * @return this builder
          */
         public Builder parameter(String name, JsonElement value) {
-            terms.add(name, value.deepCopy());
+            terms.add(name, value);
             return this;
         }
 

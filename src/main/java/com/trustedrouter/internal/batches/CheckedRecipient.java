@@ -11,6 +11,9 @@ import java.util.List;
  * @param freshness what of it time can change, for the decision to seal
  */
 record CheckedRecipient(EpochDocument.Choice choice, String imageDigest, SealingEvidence evidence, Freshness freshness) {
+    @Override
+    public String toString() { return "CheckedRecipient"; }
+
     /**
      * What the decision to seal looks at again.
      *

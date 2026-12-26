@@ -425,63 +425,76 @@ holds the key's private seed in the clear: whoever has the file can read the ans
 nobody can. Keep it where your secrets live; the library never prints the seed and never puts it in an
 exception. For a key that you pass in as `resultKey`, the job file keeps only its name and public
 half. The job file also lists your custom ids in plain text, unless you build the batch with
-`keepCustomIds(false)`. On Linux and macOS both files are readable by you only (mode 0600). Windows
-does not keep that mode: there they take the access rules of their folder, so keep them in a folder
-only you can read. The Python, JavaScript and Go clients use the same file, so a job with an X25519
-result key, as every job made here has, can be handed from one client to another.
+`keepCustomIds(false)`. On Linux and macOS the library makes both files readable by you only (mode
+0600). Windows and some file systems do not keep that mode: there the files take the access rules of
+their folder, so keep them in a folder only you can read. The Python, JavaScript and Go clients use
+the same file, so a job with an X25519 result key, as every job made here has, can be handed from one
+client to another.
 
-Let one program at a time work on a job file. Each change is made to what the file says at that
-moment, so an acceptance or a receipt that another program saved is kept, but nothing locks the file.
-Threads of one program take turns at it.
+A call or a process that is broken off can leave a temporary file beside the two, whose name begins
+with a dot and ends with `.tmp`. It can hold all that the job file holds, the seed too: when you remove
+a job file to be rid of its seed, look for such a file as well.
+
+Let one program at a time work on a job file. Nothing locks it, so of two programs that change it at
+the same moment one can undo what the other saved. Threads of one program take turns at it.
 
 Before it sends the batch, `create` syncs the folder of the files to its disk. If that fails, the call
 does not send the batch (`folder_not_synced`). The anonymous requests for the sealing key and its
-evidence can have gone out by then. Once the batch has been sent, a failed sync ends nothing: the
-answer is written to the job file as always, and a crash could at most bring back the earlier file,
-which says less and nothing that is wrong. Where the system has no such sync, as on Windows, `create`
-goes on.
+evidence can have gone out by then. Once the batch has been sent, a failed sync of the folder ends
+nothing: a crash could then bring back the earlier file, which says less and nothing that is wrong.
+Where the system has no such sync, as on Windows, `create` goes on. When the job file itself cannot be
+written after the batch was sent, the call ends with the file system's error and the file says what it
+said before: the batch may exist, so keep both files and `refresh()` the job once the disk takes writes
+again.
 
 A file system without hard links can be left with an empty file at one of the two names, when a
-process ends while its `create` puts the files in place. Every call that is given an empty job file
-says so (`job_file_empty`), whether or not there is a body beside it. An empty body alone is noticed by
-a new `create` only: to every other call there is no job file (`job_file_missing`). What an empty file
-means only you can know. If a new batch was being made at that name when its process ended, and nothing
-else has touched the file, nothing of that batch was sent, and both names can go. If the file may ever
-have held a job (a copy that broke off, a disk that was full, a name used before), keep both files and
-look for a copy first.
+process ends while its `create` puts the files in place. A call that is given the name of an empty job
+file says so (`job_file_empty`), whether or not there is a body beside it. A job that was open before
+says `job_file_invalid`. An empty body alone is noticed by a new `create`: to the other calls there is
+no job file (`job_file_missing`). What an empty file means only you can know. If a new batch was being
+made at that name when its process ended, and nothing else has touched the file, nothing of that batch
+was sent, and both names can go. If the file may ever have held a job (a copy that broke off, a disk
+that was full, a name used before), keep both files and look for a copy first.
 
 What each call checks before it returns anything:
 
-- `create` returns the job once something that the key's epoch signed for the batch verifies (its
-  receipt, as a rule); the job file then says `accepted`.
+- `create` returns the job when something that the key's epoch signed for the batch has verified (its
+  receipt, as a rule), or when the job file says already that the batch was accepted.
 - `refresh()` of a running job checks the receipt in the answer, and `isReceiptVerified()` says whether
   it verified. `getStatus()` and `getRequestCounts()` are as the gateway says them: they are not
   signed, and nothing checks them. Once the job has ended, the signed final summary alone is checked,
   and the status is the summary's. Use the summary's `getCount()`, `getCompleted()` and `getFailed()`
   for verified counts.
-- `await(timeout)` refreshes until a final summary verifies, and gives that status. Like `refresh()` it
-  does not say whether the set of answers is complete.
+- `await(timeout)` repeats `refresh()` and returns when a final summary has verified. Like `refresh()`
+  it does not say whether the set of answers is complete.
 - `results()` gives nothing until the summary and the whole set of answers have passed their checks;
   each answer is opened as it is given. A `for` loop throws an `UncheckedIOException` at an answer that
-  does not open; `read()` throws its cause.
+  does not open; `read()` throws its cause. The first failure ends these results: ask the job for its
+  `results()` again to try once more.
 - `verify(bytes)` makes those checks, without the network, on the answer to a read that you saved as it
   came.
 
-A create is sent again, the same bytes, while its outcome is not known and another attempt fits in its
-`timeout`: 300 seconds for a create and 60 for a read unless you say otherwise. That is so after no
-answer, a `429`, a `5xx`, a `200` or `202` without a receipt that verifies, and some `409` answers: one
-with a body over 4,096 bytes, one without an error code that the library can read, one with the code
-`sealing_key_unknown`, and one with the code `sealing_key_expired` in which no refusal verifies. Any
-other `409` ends the create. After a refusal that verifies, the library first looks for the batch by
-its ID, since an earlier attempt may have got through. The first attempt is always made, and one under
-way is not cut short.
+Some outcomes of an attempt settle nothing: no answer, a `429`, a `5xx`, a `200` or `202` without a
+receipt that verifies, and some `409` answers (one with a body over 4,096 bytes, one without an error
+code that the library can read, one with the code `sealing_key_unknown`, and one with the code
+`sealing_key_expired` in which no refusal verifies). After these the create is sent again, the same
+bytes, if another attempt fits in its `timeout`: 300 seconds for a create and 60 for a read unless you
+say otherwise. Any other answer ends the create. After a refusal that verifies, the library first looks
+for the batch by its ID, since an earlier attempt may have got through. The timeout holds back no first
+attempt, and it cuts none short.
 
 The library never seals the same requests a second time by itself. If the outcome stays unknown,
-`SealedCreateUncertainException` says that **the batch may exist**, and both files stay. Interrupting
-the thread, or cancelling the future, ends a call at once, whatever it waits for, and the library sends
-nothing more for it: the exception is an `InternalException` with the status 499. (An update of the
-Sigstore root that is under way goes on, since all calls share it.) A create that had gone out by then
-may exist too, and its files stay. Then
+`SealedCreateUncertainException` says that **the batch may exist**, and the library removes neither
+file.
+
+Interrupting the thread ends a call that is using the network, with an `InternalException` whose status
+is 499. Cancelling a future gives whoever waits for it a `CancellationException`, also when its call had
+not begun. After either, nothing more is sent for that call. Code of yours that it is waiting for (what
+makes the requests, or a key kept elsewhere) runs until it returns, and an update of the Sigstore root
+that is under way goes on, since all calls share it. If a create had been sent by then, the batch may
+exist too, and the library leaves its job file.
+
+When a batch may exist,
 
 - `create(jobFile)` alone sends the stored body again,
 - `refresh()` of the opened job looks for the batch, or
@@ -492,12 +505,13 @@ Every attempt of a create goes with the client's API key, which the batch belong
 sends each request once and decides for itself about the next one. If your `OkHttpClient` has
 interceptors, let them do the same: the library cannot see what an interceptor sends again.
 
-What goes wrong has an exception of a family of its own, `SealedBatchException`, whose `getReason()` is
-stable: `SealingKeyException` (nothing was sealed), `SealedCreateException` and its kinds,
-`SealedBatchReadException` and `SealedCheckException`. An answer of the gateway that nothing signs is
-named by its code and never quoted. A request that is not valid is named by the signed detail that the
-gateway sealed to you (`SealedRequestRejectedException`). Its message can quote from your request: log
-its `getReason()` alone.
+Most of what goes wrong with a sealed batch has an exception of a family of its own,
+`SealedBatchException`, whose `getReason()` is stable: `SealingKeyException` (nothing was sealed),
+`SealedCreateException` and its kinds, `SealedBatchReadException` and `SealedCheckException`. A file that
+cannot be written is the file system's own `IOException`. An answer of the gateway that nothing signs is
+named by its code and never quoted. When the gateway finds a request not valid, and its signed detail
+verifies and opens, the exception is a `SealedRequestRejectedException`. Its message can quote from your
+request: log its `getReason()` alone.
 
 **Save finished results before the deadline.** A finished batch is served for 28 days from
 `getEndedAt()` in the signed summary, and a Pool order for 25. After that a read ends with
@@ -522,8 +536,9 @@ Before it seals, a new `create` checks the sealing key, in six steps:
 Right before the encapsulation the clock is read again and every rule that time can change is applied
 once more, and again right after it. If that decision fails, the key is fetched and checked once more,
 except when two lists of one time differ: another look may show only one of them. Unless every check
-passes, `create` throws `SealingKeyException` with its `getStep()` and `getReason()`: it seals nothing,
-leaves no file behind and sends no batch. Without the Sigstore library it refuses at step 4
+passes, `create` throws `SealingKeyException` with its `getStep()` and `getReason()`: neither file gets
+its name, and no batch is sent. An empty temporary file can stay when it cannot be removed. Without the
+Sigstore library `create` refuses at step 4
 (`sigstore_missing`), before anything is fetched. At step 6 `no_preferred_epoch` means that the gateway
 offers no key to seal to just now, so try again later. Google's key set and the lists are fetched on
 connections of their own, which use no proxy and trust only the certificate authorities that came with
@@ -545,12 +560,14 @@ Encrypted batches have these limits in this client:
   refuses the batch.
 - **Complete results only**, and no deletion by the owner. A read brings the whole set of answers,
   which is held in memory while it is checked. One that is larger than a quarter of the heap that the
-  process may use ends with the reason `too_large`: give it more with `-Xmx`.
+  process may use ends with the reason `too_large`: give it more with `-Xmx`. A create that needs such a
+  read to learn its outcome ends as uncertain, with the same reason.
 - **50,000 requests and 10 MiB** in one batch at most. The 10 MiB are the sealed body's, which is about
   7.5 MiB of requests.
 - **1,000 nested levels of JSON** are written and read: `create` refuses a request that goes deeper
   before it sends anything, and an answer that does, or that is no JSON at all, is in `getPlaintext()`
-  alone (`getCustomId()`, `getResponse()` and `getError()` are null).
+  alone (`getCustomId()`, `getResponse()` and `getError()` are null). A response or an error that is not
+  an object is there alone as well.
 - There is no command-line program for batches.
 
 Unsealed batches use the plain batch API, and need none of this:
@@ -567,8 +584,8 @@ JsonObject batch = client.batches().createUnsealed(UnsealedBatch.builder()
 System.out.println(client.batches().retrieveUnsealed(batch.get("id").getAsString()));
 ```
 
-An unsealed create is sent once. When it ends without an answer, the batch may have been made all the
-same.
+An unsealed create is sent once. When it ends without an answer that the library can read, the batch
+may have been made all the same, and creating it again can be charged a second time.
 
 ### Sealed Pool orders
 
@@ -623,8 +640,8 @@ so `refresh()` the job first, once no other call is working on its job file. (Wh
 `bad_request`, `pool` is about the form of the block.)
 
 The results come at the end, all together. With an active API key, and unless the sealing key or an
-answer was lost or the time for reading is over, `await` gives the status whichever way the order ends,
-and `results()` has a signed answer for every request:
+answer was lost or the time for reading is over, `await` can give the status whichever way the order
+ends, and `results()` a signed answer for every request:
 
 - `completed`: every request has its answer, which can still be an error.
 - `expired`: when the job was ended, at least one request had no kept answer. Each of these gets the

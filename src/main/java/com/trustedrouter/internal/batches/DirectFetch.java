@@ -1,8 +1,7 @@
 package com.trustedrouter.internal.batches;
 
 import com.trustedrouter.batches.SealedBatchException.SealingKeyException;
-import com.trustedrouter.errors.InternalException;
-import com.trustedrouter.internal.OwnThread;
+import com.trustedrouter.internal.SingleSender;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -135,26 +134,17 @@ final class DirectFetch implements TrustFetch {
                 .header("Connection", "close")
                 .build());
         long begun = machine.elapsed();
-        OwnThread<byte[]> exchange = new OwnThread<>("trustedrouter-trust-fetch", () -> body(call, limit));
-        exchange.start();
         try {
-            byte[] body = exchange.await(patience);
+            byte[] body = SingleSender.exchanged(call, "trustedrouter-trust-fetch", () -> body(call, limit), patience);
             return machine.elapsed() - begun <= patience ? body : null;
-        } catch (InternalException ended) {
-            call.cancel();
-            throw ended;
         } catch (ExecutionException | TimeoutException failed) {
-            call.cancel();
             return null;
         }
     }
 
     private static byte[] body(Call call, int limit) throws IOException {
         try (Response response = call.execute()) {
-            List<String> codings = response.headers("Content-Encoding");
-            boolean asItIs = codings.isEmpty()
-                    || (codings.size() == 1 && "identity".equalsIgnoreCase(codings.get(0).trim()));
-            if (response.code() != 200 || !asItIs) { return null; }
+            if (response.code() != 200 || SingleSender.isCoded(response)) { return null; }
             BufferedSource source = response.body().source();
             // A body that is cut short ends in an error, never here.
             return source.request(limit + 1L) ? null : source.readByteArray();

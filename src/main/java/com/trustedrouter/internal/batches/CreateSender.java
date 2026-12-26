@@ -72,7 +72,13 @@ final class CreateSender {
      * is read by its id once.
      */
     private JobFile afterRefusal(CreateAnswer answer, JobPlace place, JobFile job) throws IOException {
-        JobReader.Proof found = reader.proofOf(job.view);
+        JobReader.Proof found;
+        try {
+            found = reader.proofOf(job.view);
+        } catch (SealedFormatException tooLarge) {
+            throw CreateErrors.notRead("an instance that holds the sealing key refused the batch, under its signature ("
+                    + answer.reason() + ")", place.given());
+        }
         if (found != null) { return folder.accept(place, job, found.receipt()); }
         JobFile after = folder.files.update(place, job.view.batchId,
                 current -> current.isAccepted() ? null : current.refused(answer.signed())).after();
@@ -92,18 +98,26 @@ final class CreateSender {
     /** Which request is not valid, if the epoch signed that and it opens under the result key. */
     private SealedCreateException rejected(Reply reply, JobPlace place, JobFile job, ExternalResultKey external)
             throws IOException {
+        Evidence signed;
+        Opener opener;
         try {
-            Evidence signed = Evidence.ofCreate(job.view, reply.status(), reply.body());
-            SealedCreateException named =
-                    CreateErrors.rejected(signed.openDetail(JobReader.openerOf(job, external)), place.given());
-            machine.requireRunning(); // while the caller's own key was asked
-            return named;
+            signed = Evidence.ofCreate(job.view, reply.status(), reply.body());
+            opener = JobReader.openerOf(job, external);
         } catch (SealedFormatException | SealedJobFileException notChecked) {
-            machine.requireRunning();
             return CreateErrors.unchecked(notChecked.getReason(), place.given());
+        }
+        byte[] plaintext;
+        try {
+            plaintext = signed.openDetail(opener);
         } catch (IOException | RuntimeException failed) {
-            machine.requireRunning();
+            machine.requireRunning(); // while the caller's own key was asked, whatever came of it
             throw failed;
+        }
+        machine.requireRunning();
+        try {
+            return CreateErrors.rejected(signed.readDetail(plaintext), place.given());
+        } catch (SealedFormatException notChecked) {
+            return CreateErrors.unchecked(notChecked.getReason(), place.given());
         }
     }
 }

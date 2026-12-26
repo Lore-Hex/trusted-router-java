@@ -135,8 +135,9 @@ class LiveCreateTest {
                 .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY);
         record Row(String name, MockResponse answer, String reason) {}
         for (Row row : List.of(
+                // The whole answer as it is, which would pass every check but the one of its label.
                 new Row("gzip that is none", new MockResponse().setHeader("Content-Encoding", "gzip")
-                        .setBody(new Buffer().write(answer, 0, 40)), "invalid_envelope"),
+                        .setBody(new Buffer().write(answer)), "invalid_envelope"),
                 new Row("gzip, which nobody asked for", new MockResponse().setHeader("Content-Encoding", "gzip")
                         .setBody(gzip(answer)), "invalid_envelope"),
                 new Row("a coding that nobody knows", new MockResponse().setHeader("Content-Encoding", "unit")
@@ -151,6 +152,9 @@ class LiveCreateTest {
         assertThat(server.lines()).containsOnly(KEY).hasSize(5);
         assertThat(world.names()).isEmpty();
         assertThat(gateway.asked).isEmpty();
+        server.instead = request -> StandInServer.line(request).equals(KEY)
+                ? new MockResponse().setHeader("Content-Encoding", "identity").setBody(new Buffer().write(answer)) : null;
+        assertThat(batches().create(world.orders().build()).getState()).isEqualTo(SealedBatchState.ACCEPTED);
     }
 
     @Test

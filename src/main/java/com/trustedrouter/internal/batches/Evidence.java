@@ -19,7 +19,7 @@ final class Evidence {
          * says nothing about whether the batch exists.
          */
         REFUSAL,
-        /** A request is not valid: {@link Evidence#openDetail} says which. */
+        /** A request is not valid: {@link Evidence#readDetail} says which. */
         DETAIL,
         /** An error that nothing signs: {@link Evidence#code} is its name. */
         UNSIGNED
@@ -112,14 +112,14 @@ final class Evidence {
         return new Evidence(Kind.DETAIL, null, null, null, null, view, enc, ciphertext);
     }
 
-    /** What a detail whose signature has been checked says. */
-    ApiAnswers.Detail openDetail(Opener opener) throws IOException {
-        byte[] plaintext;
-        try {
-            plaintext = opener.open(detailEnc, Canonical.detailInfo(view.batchId, view.headerHash), detailCiphertext);
-        } catch (SealedFormatException unopened) {
-            throw refused("detail_open", "the detail does not open");
-        }
+    /** The plaintext of a detail whose signature has been checked, or null when it does not open. */
+    byte[] openDetail(Opener opener) throws IOException {
+        return opener.open(detailEnc, Canonical.detailInfo(view.batchId, view.headerHash), detailCiphertext);
+    }
+
+    /** What that plaintext says. */
+    ApiAnswers.Detail readDetail(byte[] plaintext) throws SealedFormatException {
+        if (plaintext == null) { throw refused("detail_open", "the detail does not open"); }
         try {
             return ApiAnswers.detailPlaintext(plaintext, view.parsed.count);
         } catch (SealedFormatException broken) {

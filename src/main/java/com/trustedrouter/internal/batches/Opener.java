@@ -8,6 +8,10 @@ import java.security.GeneralSecurityException;
 
 /** Opens one single-shot message to a result key. Such a message has empty additional data. */
 interface Opener {
+    /**
+     * The plaintext, or null when the message does not open: why it does not says nothing that a caller could use.
+     * What is thrown here comes from a key that the caller keeps elsewhere, and goes on as it is, whatever its type.
+     */
     byte[] open(byte[] enc, byte[] info, byte[] ciphertext) throws IOException;
 
     /** Refuses, by name, a suite that this library cannot use. */
@@ -54,13 +58,13 @@ interface Opener {
             try {
                 shared = Hpke.decapsulate(pair, enc);
             } catch (GeneralSecurityException refused) {
-                throw unopened();
+                return null;
             }
             return opened(shared, info, ciphertext);
         };
     }
 
-    /** Opens with a key that the caller keeps elsewhere. What that key throws goes on as it is. */
+    /** Opens with a key that the caller keeps elsewhere. */
     static Opener withExternal(ExternalResultKey key) throws IOException {
         requireUsable(Suite.named(key.getSuite()));
         return (enc, info, ciphertext) -> {
@@ -72,16 +76,11 @@ interface Opener {
         };
     }
 
-    private static byte[] opened(byte[] shared, byte[] info, byte[] ciphertext) throws SealedFormatException {
+    private static byte[] opened(byte[] shared, byte[] info, byte[] ciphertext) {
         try {
             return Hpke.open(shared, info, new byte[0], ciphertext);
         } catch (GeneralSecurityException refused) {
-            throw unopened();
+            return null;
         }
-    }
-
-    /** Why it does not open says nothing that a caller could use. */
-    private static SealedFormatException unopened() {
-        return new SealedFormatException("hpke_open", "", null);
     }
 }

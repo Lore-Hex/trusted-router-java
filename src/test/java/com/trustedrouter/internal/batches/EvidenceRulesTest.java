@@ -100,8 +100,10 @@ class EvidenceRulesTest {
     @Test
     void aDetailIsShownOnlyToTheKeyThatItIsSealedTo() throws Exception {
         Evidence held = read(400, utf8(DETAIL.get("answer_400_json").getAsString()));
-        assertThat(held.openDetail(opener()).message()).isEqualTo(DETAIL.get("message").getAsString());
-        refused("detail_open", () -> held.openDetail(Opener.withSeed(Suite.X25519, new byte[32])));
+        assertThat(held.readDetail(held.openDetail(opener())).message()).isEqualTo(DETAIL.get("message").getAsString());
+        byte[] unopened = held.openDetail(Opener.withSeed(Suite.X25519, new byte[32]));
+        assertThat(unopened).isNull();
+        refused("detail_open", () -> held.readDetail(unopened));
         // What a caller's own key throws is the caller's error, and it goes on as it is.
         assertThatThrownBy(() -> held.openDetail((enc, info, ciphertext) -> { throw new IOException("key store offline"); }))
                 .isExactlyInstanceOf(IOException.class).hasMessage("key store offline");

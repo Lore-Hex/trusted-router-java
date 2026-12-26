@@ -57,7 +57,17 @@ class CreateBodyTest {
         CreateBody read = CreateBody.parse(CreateBody.write(longest, new byte[1120], index -> item));
         assertThat(read.requests).hasSize(50_000);
         assertThat(Header.parse(longest.encode()).pool.asSent()).isEqualTo(pool.asSent());
-        assertThat(Canonical.itemData(49_999)).endsWith(Bytes.u64(49_999));
+    }
+
+    /** The number stands in what authenticates a request, so none outside of a batch gets there. */
+    @Test
+    void onlyTheRequestsOfABatchAreNumbered() throws Exception {
+        for (int index : new int[] {0, 1, 49_999}) {
+            assertThat(Canonical.itemData(index)).endsWith(Bytes.u64(index));
+        }
+        for (int index : new int[] {Integer.MIN_VALUE, -1, 50_000, Integer.MAX_VALUE}) {
+            refused("invalid_value", "the index of a request", "" + index, () -> Canonical.itemData(index));
+        }
     }
 
     @Test

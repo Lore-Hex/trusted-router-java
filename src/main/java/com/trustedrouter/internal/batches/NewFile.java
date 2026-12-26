@@ -2,6 +2,7 @@ package com.trustedrouter.internal.batches;
 
 import com.trustedrouter.batches.SealedJobFileException;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 
@@ -9,21 +10,38 @@ import java.nio.file.Path;
 final class NewFile {
     private final Disk disk;
     private final Path file;
-    private final Path temporary;
     /** What an error calls the file. */
     private final String shown;
+    private Path temporary;
+    /** The file as it was made. Nothing is written but through this, whatever has the temporary name by then. */
+    private FileChannel open;
 
     NewFile(Disk disk, Path file, String shown) throws IOException {
         this.disk = disk;
         this.file = file;
         this.shown = shown;
-        this.temporary = disk.temporaryName(file);
-        disk.create(temporary);
+        begin();
     }
 
-    /** Writes and syncs the whole file. It has no name of its own yet. */
+    private void begin() throws IOException {
+        Path name = disk.temporaryName(file);
+        open = disk.create(name);
+        temporary = name; // now that it is ours
+    }
+
+    /** Writes, syncs and closes the whole file. It has no name of its own yet. */
     Disk.Info write(byte[] data) throws IOException {
-        disk.write(temporary, data);
+        Disk.whole(() -> {
+            if (!open.isOpen()) {
+                // An interrupt has closed it, so a new file under a new name takes its place.
+                discard();
+                begin();
+            }
+            try (FileChannel closing = open) {
+                disk.write(closing, data);
+            }
+            return null;
+        });
         return disk.look(temporary);
     }
 
@@ -50,6 +68,7 @@ final class NewFile {
 
     /** Leaves nothing under the temporary name. */
     void discard() {
+        Disk.closeQuietly(open);
         disk.removeQuietly(temporary);
     }
 }

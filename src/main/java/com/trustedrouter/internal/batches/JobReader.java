@@ -32,7 +32,10 @@ final class JobReader {
     private static final List<Integer> AGAIN = List.of(429, 502, 503, 504);
 
     /** Something that the epoch signed for a batch, verified. {@code receipt} is null for any other kind. */
-    record Proof(String kind, String receipt) {}
+    record Proof(String kind, String receipt) {
+        @Override
+        public String toString() { return "Proof[" + kind + ']'; }
+    }
 
     /**
      * The batch that a job replaces, and what was first found to show that it was accepted. It is kept for
@@ -52,7 +55,10 @@ final class JobReader {
         }
     }
 
-    private record Answer(Reply reply, JsonElement document) {}
+    private record Answer(Reply reply, JsonElement document) {
+        @Override
+        public String toString() { return "Answer[" + reply.status() + ']'; }
+    }
 
     private final Machine machine;
     private final Gateway gateway;
@@ -89,11 +95,16 @@ final class JobReader {
         return null;
     }
 
-    /** What one read of a batch proves, or null. Whatever else it says is left out. */
+    /**
+     * What one read of a batch proves, or null. Whatever else it says is left out. An answer over the limit is not
+     * looked at, which says nothing about what it proves: for that alone this throws a {@link SealedFormatException}.
+     */
     Proof proofOf(BatchView view) throws IOException {
         Reply reply = gateway.read(view);
         if (reply.status() != 200) { return null; }
-        return proofIn(Codes.unlessRefused(() -> ApiAnswers.read(reply.body(), gateway.readLimit(), "read answer")), view);
+        int limit = gateway.readLimit();
+        ApiAnswers.requireSize(reply.body(), limit, "read answer");
+        return proofIn(Codes.unlessRefused(() -> ApiAnswers.read(reply.body(), limit, "read answer")), view);
     }
 
     /** The job is accepted when anything in the read is signed for it. */
@@ -195,11 +206,18 @@ final class JobReader {
     /** The same error, with what was found of the batch that the job replaces. */
     private static SealedBatchException withReplaced(SealedBatchException error, ReplacedBatch report, SealedBatchState state) {
         String where = report.isJobFileFound() ? "its job file is " + report.getJobFile()
-                : "its job file (" + report.getJobFile() + ") cannot be found; it alone opens that batch's answers";
-        String more = report.isAccepted()
-                ? " The batch this job replaces (" + report.getBatchId() + ") was accepted after all, by something its epoch "
-                        + "signed; " + where + ". This job's own state is still " + state + "."
-                : " Nothing that its epoch signed was found for the batch this job replaces (" + report.getBatchId() + ").";
+                : "its job file (" + report.getJobFile() + ") cannot be found: to open that batch's answers put the original job "
+                        + "file back, and supply its result key if that was kept elsewhere";
+        String more;
+        if (report.isAccepted()) {
+            more = " The batch this job replaces (" + report.getBatchId() + ") was accepted after all, by something its epoch "
+                    + "signed; " + where + ". This job's own state is still " + state + ".";
+        } else if (report.isAnswerTooLarge()) {
+            more = " Whether the batch this job replaces (" + report.getBatchId() + ") was accepted is not known: "
+                    + CreateErrors.TOO_LARGE + ".";
+        } else {
+            more = " Nothing that its epoch signed was found for the batch this job replaces (" + report.getBatchId() + ").";
+        }
         SealedBatchException fuller;
         if (error instanceof SealedBatchReadException read) {
             fuller = new SealedBatchReadException(read.getMessage() + more, read.getReason(), read.getOutcome(),
@@ -222,10 +240,17 @@ final class JobReader {
      */
     private ReplacedBatch replacedReport(JobPlace place, History history) throws IOException {
         JobFile.Replaces replaces = history.original;
-        String evidence = history.evidence(proofOf(replaces.view()));
+        Proof proof = null;
+        boolean tooLarge = false;
+        try {
+            proof = proofOf(replaces.view());
+        } catch (SealedFormatException notRead) {
+            tooLarge = true;
+        }
+        String evidence = history.evidence(proof);
         // Beside this job, or from the process's own folder. The system resolves both.
         boolean found = isJobFile(place.file().getParent(), replaces) || isJobFile(Path.of(""), replaces);
-        return new ReplacedBatch(replaces.view().batchId, replaces.jobFile(), evidence != null, found, evidence);
+        return new ReplacedBatch(replaces.view().batchId, replaces.jobFile(), evidence != null, found, evidence, tooLarge);
     }
 
     private boolean isJobFile(Path from, JobFile.Replaces replaces) {

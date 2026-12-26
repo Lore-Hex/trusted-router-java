@@ -2,7 +2,9 @@ package com.trustedrouter.internal;
 
 import com.trustedrouter.errors.InternalException;
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -24,7 +26,8 @@ import okio.BufferedSource;
  * connections, to the API host that the client was made with, and with that client's API key.
  *
  * <p>An exchange runs on a thread of its own. An interrupt, or a cancelled future, therefore ends the
- * call at once, whatever the network does, and what the exchange gives after that is dropped.
+ * call at once, whatever the network does, and what the exchange gives after that is dropped. Once the
+ * call has ended so, or its future shows as cancelled, nothing more is sent for it.
  */
 public final class SingleSender {
     /** How long the network may give nothing before an exchange counts as failed. */
@@ -94,12 +97,14 @@ public final class SingleSender {
         private final int status;
         private final Double retryAfter;
         private final byte[] body;
+        private final boolean coded;
         private final String failure;
 
-        private Reply(int status, Double retryAfter, byte[] body, String failure) {
+        private Reply(int status, Double retryAfter, byte[] body, boolean coded, String failure) {
             this.status = status;
             this.retryAfter = retryAfter;
             this.body = body;
+            this.coded = coded;
             this.failure = failure;
         }
 
@@ -112,7 +117,7 @@ public final class SingleSender {
          * @return the reply
          */
         public static Reply answer(int status, Double retryAfter, byte[] body) {
-            return new Reply(status, retryAfter, body, null);
+            return new Reply(status, retryAfter, body, false, null);
         }
 
         /**
@@ -122,7 +127,7 @@ public final class SingleSender {
          * @return the reply
          */
         public static Reply none(String failure) {
-            return new Reply(0, null, new byte[0], failure);
+            return new Reply(0, null, new byte[0], false, failure);
         }
 
         /**
@@ -152,6 +157,13 @@ public final class SingleSender {
          * @return the bytes, not a copy
          */
         public byte[] body() { return body; }
+
+        /**
+         * Whether the body came in a content coding that OkHttp did not undo.
+         *
+         * @return true when {@link SingleSender#isCoded} says so of the answer
+         */
+        public boolean isCoded() { return coded; }
 
         /**
          * The kind of the failure.
@@ -206,18 +218,43 @@ public final class SingleSender {
         }
         Call call = client.newCall(message.anonymous ? requests.anonymousBatchRequest(url)
                 : requests.batchRequest(url, message.method, message.body, message.headers));
-        OwnThread<Reply> exchange = new OwnThread<>("trustedrouter-sealed-batch", () -> exchange(call, message));
-        requireRunning();
-        exchange.start();
         try {
-            return exchange.await(Long.MAX_VALUE);
-        } catch (InternalException ended) {
-            call.cancel();
-            throw ended;
+            return exchanged(call, "trustedrouter-sealed-batch", () -> exchange(call, message), Long.MAX_VALUE);
         } catch (ExecutionException failed) {
             return Reply.none(kindOf(failed.getCause()));
         } catch (TimeoutException late) {
             return Reply.none(kindOf(late));
+        }
+    }
+
+    /**
+     * Has one exchange on a thread of its own, and waits for it. When the current call's future is cancelled, the
+     * cancel itself ends the exchange, however long this thread takes to notice.
+     *
+     * @param call the exchange, which has not begun
+     * @param name the thread's name
+     * @param work what makes the exchange and reads its answer
+     * @param millis how long to wait at most
+     * @param <T> what the work gives
+     * @return what the work gave
+     * @throws InternalException with the status 499 when the call was cancelled or its thread interrupted
+     * @throws ExecutionException with the failure of the exchange
+     * @throws TimeoutException when the exchange goes on for longer
+     */
+    public static <T> T exchanged(Call call, String name, Callable<T> work, long millis)
+            throws InternalException, ExecutionException, TimeoutException {
+        Transport.CancellationToken cancellation = Transport.currentCancellation();
+        if (cancellation != null) { cancellation.attach(call); }
+        try {
+            requireRunning();
+            OwnThread<T> exchange = new OwnThread<>(name, work);
+            exchange.start();
+            return exchange.await(millis);
+        } catch (InternalException | TimeoutException ended) {
+            call.cancel();
+            throw ended;
+        } finally {
+            if (cancellation != null) { cancellation.clear(); }
         }
     }
 
@@ -229,8 +266,22 @@ public final class SingleSender {
             // What comes after it is for nobody. A TLS connection that is closed in the usual way waits for a
             // silent host's last word as long as for any other.
             if (body.length > limit) { call.cancel(); }
-            return Reply.answer(status, limit < 0 ? null : ErrorClassifier.retryAfterSeconds(response), body);
+            return new Reply(status, limit < 0 ? null : ErrorClassifier.retryAfterSeconds(response), body,
+                    isCoded(response), null);
         }
+    }
+
+    /**
+     * Whether an answer says that its body has a content coding. A request that asks for {@code identity} is to have
+     * none, and what comes in one all the same is not decoded. Where OkHttp asked for gzip itself and has decoded it,
+     * the answer does not say so any more.
+     *
+     * @param response the answer
+     * @return false when it names no coding, or {@code identity} alone
+     */
+    public static boolean isCoded(Response response) {
+        List<String> codings = response.headers("Content-Encoding");
+        return !codings.isEmpty() && !(codings.size() == 1 && "identity".equalsIgnoreCase(codings.get(0).trim()));
     }
 
     /** The body, or its start with one byte more than the limit. No more than that is ever held. */

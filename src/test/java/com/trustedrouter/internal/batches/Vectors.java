@@ -46,6 +46,8 @@ final class Vectors {
         int number(String name) { return value.get(name).getAsInt(); }
         JsonObject object(String name) { return value.getAsJsonObject(name); }
         JsonArray list(String name) { return value.getAsJsonArray(name); }
+        /** Its position in a set that is a list. */
+        int place() { return Integer.parseInt(id.substring(0, id.indexOf(':'))); }
     }
 
     static List<String> files() throws IOException {
@@ -81,9 +83,18 @@ final class Vectors {
     }
 
     static JsonElement at(String name, String path) {
-        JsonElement value = file(name);
+        return within(file(name), path);
+    }
+
+    static JsonElement within(JsonElement whole, String path) {
+        JsonElement value = whole;
         for (String part : path.split("\\.")) { value = value.getAsJsonObject().get(part); }
         return value;
+    }
+
+    /** How many cases a set has, as the file itself says. */
+    static int size(JsonElement set) {
+        return set instanceof JsonObject members ? members.size() : set.getAsJsonArray().size();
     }
 
     /** The cases of a set, each by its place and its name, or by its member's name. */
@@ -204,7 +215,7 @@ final class Vectors {
             try {
                 return Hpke.open(Hpke.decapsulate(Hpke.KeyPair.ofPrivate(privateHalf), enc), info, new byte[0], ciphertext);
             } catch (GeneralSecurityException unopened) {
-                throw new SealedFormatException("hpke_open", "", null);
+                return null;
             }
         };
     }

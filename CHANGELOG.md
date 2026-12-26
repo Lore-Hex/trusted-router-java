@@ -12,7 +12,8 @@
 - Unsealed batches, over the plain batch API: `createUnsealed` and `retrieveUnsealed`.
 - `client.async().batches()` has the same calls with futures.
 - In the asynchronous client an `Error` in a call now ends its future, which never completed before. The
-  interrupt of `cancel(true)` no longer stays with the executor's thread when the call is over.
+  interrupt of `cancel(true)` no longer stays with the executor's thread when the call is over. A stream
+  that was just being opened for a cancelled future is closed.
 - `ProviderPreferences` accepts `open` as a minimum privacy level, beside `any`, which means the same.
 
 ## 0.4.3

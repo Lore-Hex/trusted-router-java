@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -40,6 +41,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.Provider;
+import java.security.SecureRandom;
 import java.security.Security;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -267,9 +269,26 @@ class CreateTest {
         nothingMade(SealedJobFileException.class, "job_file_mismatch", "the job file would not reopen", world.orders());
     }
 
+    /** The sizes of what a create draws: the result key's seed, the batch's own id, and then the encapsulation. */
+    private List<Integer> draws(long encapsulating) {
+        List<Integer> sizes = new ArrayList<>();
+        world.time.random = new SecureRandom() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void nextBytes(byte[] drawn) {
+                super.nextBytes(drawn);
+                sizes.add(drawn.length);
+                if (sizes.size() > 2) { world.time.unix += encapsulating; }
+            }
+        };
+        return sizes;
+    }
+
     /** The token's hour goes by between the check and the decision, and then the key is there no more in time. */
     @Test
     void whenTheEvidenceHasGoneStaleAtTheDecisionTheKeyIsCheckedOnceMore() {
+        List<Integer> draws = draws(0);
         world.checker = new Around() {
             @Override
             public CheckedRecipient check(byte[] answer, long now, List<Suite> suites) throws IOException {
@@ -281,6 +300,21 @@ class CreateTest {
         SealingKeyException refusal = nothingMade(SealingKeyException.class, "token_expired", "", world.orders());
         assertThat(refusal.getStep()).isEqualTo(2);
         assertThat(gateway.asked).containsExactly(KEY, KEY);
+        assertThat(draws).as("nothing is encapsulated on stale evidence").containsExactly(32, 16);
+    }
+
+    @Test
+    void evidenceThatGoesStaleWhileTheEncapsulationIsMadeRefusesToo() throws Exception {
+        List<Integer> draws = draws(3601);
+        SealingKeyException refusal = nothingMade(SealingKeyException.class, "token_expired", "", world.orders());
+        assertThat(refusal.getStep()).isEqualTo(2);
+        assertThat(gateway.asked).containsExactly(KEY, KEY);
+        assertThat(draws).containsExactly(32, 16, 32);
+        // In its time one encapsulation serves the whole batch.
+        world.time.unix = Holder.NOW;
+        List<Integer> whole = draws(0);
+        world.create();
+        assertThat(whole).containsExactly(32, 16, 32);
     }
 
     /** Says no to the first decisions, as when a newer list was seen since the check. */
@@ -382,14 +416,19 @@ class CreateTest {
         unsealable(List.of(BatchRequest.of("\ud800", new JsonObject())), 0, "a request that is not JSON");
     }
 
-    /** The object around a body, with its custom id, is a level too. */
+    /** The object around a body, with its custom id, is a level too, and so is an empty list or object. */
     @Test
     void aBodyWith999LevelsIsSealedAndOneWithMoreIsNot() throws Exception {
-        JsonObject deepest = new JsonObject();
-        for (int level = 1; level < 999; level++) { deepest = body("a", deepest); }
-        unsealable(List.of(BatchRequest.of("a", body("a", deepest))), 0, "a request that is not JSON");
-        world.create(world.orders().requests(List.of(BatchRequest.of("a", deepest))));
+        List<BatchRequest> deepest = new ArrayList<>();
+        for (JsonElement empty : List.of(new JsonObject(), new JsonArray())) {
+            JsonObject body = body("a", empty);
+            for (int level = 2; level < 999; level++) { body = body("a", body); }
+            deepest.add(BatchRequest.of("a", body));
+            unsealable(List.of(BatchRequest.of("a", body("a", body))), 0, "a request that is not JSON");
+        }
+        world.create(world.orders().requests(deepest));
         assertThat(string(world.held().requests.get(0))).endsWith("{}" + "}".repeat(999));
+        assertThat(string(world.held().requests.get(1))).endsWith("[]" + "}".repeat(999));
     }
 
     @Test
@@ -446,8 +485,8 @@ class CreateTest {
     @Test
     void requestsThatTogetherAreTooLongAreOnlyCounted() throws Exception {
         RequestItem item = new RequestItem("a", body("text", new JsonPrimitive("x".repeat(4 * 1024 * 1024))));
-        assertThat(new JobCreator.Requests(List.of(item, item)).texts).containsExactly(item.text, item.text);
-        JobCreator.Requests over = new JobCreator.Requests(Collections.nCopies(400, item));
+        assertThat(new JobCreator.Requests(List.of(item, item), Machine.REAL).texts).containsExactly(item.text, item.text);
+        JobCreator.Requests over = new JobCreator.Requests(Collections.nCopies(400, item), Machine.REAL);
         assertThat(over.texts).isEmpty();
         assertThat(over.count()).isEqualTo(400);
         assertThat(over.sizes()).hasSize(400).containsOnly(item.text.length);
@@ -627,6 +666,31 @@ class CreateTest {
         AtomicInteger taken = new AtomicInteger();
         ended(() -> world.create(world.orders().requests(counted(taken, 3, BatchRequest.of("a", new JsonObject())))));
         assertThat(taken).hasValue(0);
+        assertThat(world.names()).isEmpty();
+        assertThat(gateway.asked).isEmpty();
+    }
+
+    /** Requests without an end, of which the third one takes until the call has been ended by {@code ending}. */
+    static Iterable<BatchRequest> endedAtTheThird(AtomicInteger taken, Runnable ending) {
+        BatchRequest request = World.requests(World.ORDERS).get(0);
+        return () -> new Iterator<BatchRequest>() {
+            @Override
+            public boolean hasNext() { return taken.get() < 1000; }
+
+            @Override
+            public BatchRequest next() {
+                if (taken.incrementAndGet() == 3) { ending.run(); }
+                return request;
+            }
+        };
+    }
+
+    @Test
+    void aCallThatIsEndedWhileItsRequestsAreReadTakesNoMoreOfThem() {
+        AtomicInteger taken = new AtomicInteger();
+        ended(() -> world.create(world.orders()
+                .requests(endedAtTheThird(taken, () -> Thread.currentThread().interrupt()))));
+        assertThat(taken).hasValue(3);
         assertThat(world.names()).isEmpty();
         assertThat(gateway.asked).isEmpty();
     }

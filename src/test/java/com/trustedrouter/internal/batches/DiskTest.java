@@ -157,10 +157,33 @@ class DiskTest {
         assertThat(names()).containsExactly("orders.sealed.json");
     }
 
+    /** What takes the private name can be the file of another job, which nothing else holds. */
+    @Test
+    void whatHasThePrivateNameBeforeTheFirstWriteKeepsItsBytes() throws Exception {
+        Path other = Files.write(folder.resolve("other.sealed.json"), utf8("the job file of another batch"));
+        NewFile created = new NewFile(Disk.SYSTEM, file, "shown");
+        Path own = names().stream().filter(name -> name.endsWith(".tmp")).map(folder::resolve).findFirst().orElseThrow();
+        Files.move(own, folder.resolve("own"));
+        Files.createLink(own, other);
+        created.write(utf8("first"));
+        assertThat(other).hasContent("the job file of another batch");
+        assertThat(folder.resolve("own")).hasContent("first");
+        created.discard();
+        assertThat(names()).containsExactly("other.sealed.json", "own");
+        assertThat(other).hasContent("the job file of another batch");
+    }
+
     @Test
     void anInterruptedThreadWritesAndReadsWholeFilesAndStaysInterrupted() throws Exception {
         List<Boolean> interrupted = new ArrayList<>();
+        List<Path> made = new ArrayList<>();
         Disk again = new Disk() {
+            @Override
+            FileChannel create(Path name) throws IOException {
+                made.add(name);
+                return super.create(name);
+            }
+
             @Override
             void sync(FileChannel channel) throws IOException {
                 interrupted.add(Thread.currentThread().isInterrupted());
@@ -176,6 +199,8 @@ class DiskTest {
         assertThat(Disk.SYSTEM.syncFolder(file)).isNull();
         assertThat(Thread.interrupted()).isTrue();
         assertThat(interrupted).containsExactly(false, false);
+        // The interrupt closed the first file. The second one is new, under a name of its own.
+        assertThat(made).hasSize(2).doesNotHaveDuplicates();
         assertThat(read.data).isEqualTo(utf8("whole"));
         assertThat(names()).containsExactly("orders.sealed.json");
         assertThat(Disk.SYSTEM.read(file, 100).kind).isEqualTo(Disk.Kind.READ);
@@ -354,7 +379,7 @@ class DiskTest {
             }
 
             @Override
-            void create(Path name) {
+            FileChannel create(Path name) {
                 throw new AssertionError("nothing takes the private name first");
             }
         };

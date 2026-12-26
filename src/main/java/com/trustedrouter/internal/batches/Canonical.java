@@ -40,8 +40,9 @@ final class Canonical {
         return Bytes.hex(Bytes.sha256(labelled("key-id", Bytes.ascii(suite.wire), publicHalf))).substring(0, 32);
     }
 
-    /** The additional data of one request. */
-    static byte[] itemData(int index) {
+    /** The additional data of one request, of which a batch has 50,000 at most. */
+    static byte[] itemData(int index) throws SealedFormatException {
+        if (index < 0 || index >= Header.MAX_REQUESTS) { throw Values.invalid("the index of a request"); }
         return canonical("item", Bytes.u64(index));
     }
 

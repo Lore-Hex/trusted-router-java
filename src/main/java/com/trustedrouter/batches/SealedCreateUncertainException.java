@@ -1,6 +1,6 @@
 package com.trustedrouter.batches;
 
-/** The outcome of the create is not known: the batch may exist. The job file and the stored body stay. */
+/** The outcome of the create is not known: the batch may exist. The library removes neither of its files. */
 public final class SealedCreateUncertainException extends SealedCreateException {
     private static final long serialVersionUID = 1L;
 

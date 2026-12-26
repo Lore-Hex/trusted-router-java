@@ -19,6 +19,9 @@ record CustodyList(long issuedAt, long expiresAt, List<String> imageDigests, Str
         imageDigests = List.copyOf(imageDigests);
     }
 
+    @Override
+    public String toString() { return "CustodyList"; }
+
     static CustodyList parse(byte[] raw) throws SealingKeyException {
         JsonObject value = FORM.object(raw, MAX_BYTES, "the custody list");
         if (!Check.hasFields(value, "schema", "plane", "issued_at", "expires_at", "image_digests")) {

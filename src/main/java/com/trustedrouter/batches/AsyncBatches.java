@@ -10,8 +10,10 @@ import java.util.concurrent.CompletableFuture;
  * Batches of requests, with futures. Each call does what the one with its name in {@link Batches} does, on the
  * client's executor, and fails with the same errors.
  *
- * <p>When a future is cancelled its call ends, and nothing more is sent for it. Files that are written stay as they
- * are: a batch may exist if its create had been sent, and {@link #create(Path)} goes on with its job file.
+ * <p>Whoever waits for a future that is cancelled gets a {@link java.util.concurrent.CancellationException}, also when
+ * its call had not begun. Nothing more is sent for the call after that. Code of yours that it is waiting for (what
+ * makes the requests, or a key kept elsewhere) runs until it returns. If a create had been sent by then the batch may
+ * exist: the library leaves its job file, and {@link #create(Path)} goes on with it.
  */
 public final class AsyncBatches {
     private final Batches batches;

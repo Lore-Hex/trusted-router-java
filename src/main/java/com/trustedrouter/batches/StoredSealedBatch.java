@@ -52,8 +52,8 @@ public final class StoredSealedBatch {
          * How long the create may be sent again while its outcome is not known: 300 seconds unless you say
          * otherwise.
          *
-         * @param value the time from the first send within which another one may start. The first one is always
-         *     made, and one that is under way is not cut short
+         * @param value the time from the first send within which another one may start. It holds back no first
+         *     one, and cuts none short
          * @return this builder
          */
         public Builder timeout(Duration value) { timeout = value; return this; }

@@ -454,13 +454,13 @@ class CreateFilesTest {
         }
 
         @Override
-        void create(Path file) throws IOException {
+        FileChannel create(Path file) throws IOException {
             step("create");
-            super.create(file);
+            return super.create(file);
         }
 
         @Override
-        void write(Path file, byte[] data) throws IOException {
+        void write(FileChannel file, byte[] data) throws IOException {
             step("write");
             super.write(file, data);
         }
@@ -539,13 +539,13 @@ class CreateFilesTest {
 
     @Test
     void whicheverStepFailsNothingGoesOutBeforeBothFilesAreThereAndThereIsOneBatch() throws Exception {
-        // The body is written and named, and the job file after it. Then both are read again. A link that fails ends
-        // nothing: then the name is taken in another way.
-        List<String> steps = List.of("create", "write", "sync", "look", "syncFolder",
-                "create", "write", "sync", "look", "syncFolder", "look", "content", "look", "look", "content", "look");
+        // The body is written and named, and the job file after it. Then both are read again, the content twice. A link
+        // that fails ends nothing: then the name is taken in another way.
+        List<String> steps = List.of("create", "write", "sync", "look", "syncFolder", "create", "write", "sync", "look",
+                "syncFolder", "look", "content", "content", "look", "look", "content", "content", "look");
         if (!SYSTEM.isWindows()) { assertThat(failsAtEveryStep(false)).isEqualTo(steps); }
-        // Windows syncs no folder: 14 steps there, and 16 elsewhere.
-        assertThat(failsAtEveryStep(true)).hasSize(14)
+        // Windows syncs no folder: 16 steps there, and 18 elsewhere.
+        assertThat(failsAtEveryStep(true)).hasSize(16)
                 .isEqualTo(steps.stream().filter(step -> !step.equals("syncFolder")).toList());
     }
 

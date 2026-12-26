@@ -40,7 +40,10 @@ final class ApiAnswers {
     }
 
     /** What the detail of a validation error says once it is open. */
-    record Detail(int index, String rule, String message) {}
+    record Detail(int index, String rule, String message) {
+        @Override
+        public String toString() { return "Detail[" + index + ']'; }
+    }
 
     private ApiAnswers() {}
 
@@ -57,7 +60,7 @@ final class ApiAnswers {
         return document.value;
     }
 
-    private static void requireSize(byte[] raw, long limit, String what) throws SealedFormatException {
+    static void requireSize(byte[] raw, long limit, String what) throws SealedFormatException {
         if (raw.length > limit) { throw refused("too_large", what + " exceeds " + limit + " bytes"); }
     }
 

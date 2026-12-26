@@ -124,7 +124,7 @@ class HpkeTest {
             Refusals.refused("public_key_unusable", () -> Opener.requireUsable(Suite.X25519, half));
             assertThatThrownBy(() -> Hpke.begin(half, NONE, RANDOM)).isInstanceOf(GeneralSecurityException.class);
             Opener opener = Opener.withSeed(Suite.X25519, new byte[32]);
-            Refusals.refused("hpke_open", () -> opener.open(half, NONE, new byte[17]));
+            assertThat(opener.open(half, NONE, new byte[17])).isNull();
         }
         assertThat(refused).isEqualTo(14);
     }

@@ -10,7 +10,10 @@ import java.security.cert.X509Certificate;
  */
 interface Sigstore {
     /** The certificate and the log time that the library verified. */
-    record Signed(X509Certificate certificate, long logTime) {}
+    record Signed(X509Certificate certificate, long logTime) {
+        @Override
+        public String toString() { return "Signed"; }
+    }
 
     /** The authorities and logs that bundles are verified against. */
     interface Root {
