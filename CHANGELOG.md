@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `ProviderPreferences` accepts `open` as a minimum privacy level, beside `any`, which means the same.
+
 ## 0.4.3
 
 - The README and `PARITY.md` say that this SDK has no calls for batches, and that the Python,
