@@ -161,7 +161,7 @@ class JobReadsTest {
         assertThat(receipt).isEqualTo(StandInGateway.seal(given.batch()).get("receipt").getAsString());
         Disk.Info file = Disk.SYSTEM.look(world.file());
         given.job().refresh();
-        assertThat(file.isSameFile(Disk.SYSTEM.look(world.file()))).isTrue(); // the same file, not one like it
+        assertThat(file.isUnchanged(Disk.SYSTEM.look(world.file()))).isTrue(); // the same file, not one like it
     }
 
     /** Another program saves this over the job file while the client writes its own. */

@@ -381,8 +381,8 @@ class CreateFilesTest {
     // --- what is there when it goes out ---------------------------------------------------------------------------------
 
     /** What another program does once both files have their names. */
-    private void onceBothHaveTheirNames(ThrowingCallable change) {
-        world.time.disk = new Disk() {
+    private void onceBothHaveTheirNames(boolean numbered, ThrowingCallable change) {
+        world.time.disk = new NumberedDisk(numbered) {
             private int links;
 
             @Override
@@ -394,36 +394,54 @@ class CreateFilesTest {
         };
     }
 
+    private void aCopyTakesTheBodysName() throws IOException {
+        Files.copy(world.body(), world.file("other"));
+        Files.move(world.file("other"), world.body(), StandardCopyOption.REPLACE_EXISTING);
+    }
+
     @Test
     void nothingIsSentUnlessBothFilesAreStillWhatWasWritten() throws Exception {
         record Row(String reason, String text, ThrowingCallable change) {}
-        for (Row row : List.of(
+        List<Row> rows = new ArrayList<>(List.of(
                 new Row("body_missing", "the body just sealed is gone", () -> Files.delete(world.body())),
                 new Row("body_mismatch", "differs from the bytes just sealed", () -> Files.writeString(world.body(), "{}")),
-                new Row("body_changed", "the body just sealed was replaced", () -> {
-                    Files.copy(world.body(), world.file("other"));
-                    Files.move(world.file("other"), world.body(), StandardCopyOption.REPLACE_EXISTING);
-                }),
                 new Row("job_file_changed", "changed before the first send", () -> Files.writeString(world.file(), "{}")),
-                new Row("job_file_changed", "changed before the first send", () -> Files.delete(world.file())))) {
+                new Row("job_file_changed", "changed before the first send", () -> Files.delete(world.file()))));
+        // Another file with the same bytes: Windows gives a file no number that would tell.
+        if (!SYSTEM.isWindows()) {
+            rows.add(new Row("body_changed", "the body just sealed was replaced", this::aCopyTakesTheBodysName));
+        }
+        for (Row row : rows) {
             anotherWorld("row" + new HashSet<>(in(folder)).size());
-            onceBothHaveTheirNames(row.change);
+            onceBothHaveTheirNames(!SYSTEM.isWindows(), row.change);
             refused(row.reason, row.text, "", world::create);
             assertThat(gateway.asked).containsExactly(KEY);
         }
+    }
+
+    @Test
+    void whereFilesHaveNoNumbersACopyOfTheBodyIsTakenForIt() throws Exception {
+        onceBothHaveTheirNames(false, this::aCopyTakesTheBodysName);
+        assertThat(world.create().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(gateway.asked).containsExactly(KEY, CREATE);
     }
 
     /** Every step on the disk in its turn, before one of which something happens. */
     private static final class Steps extends Disk {
         private final int at;
         private final String failure;
+        private final boolean windows;
         private final List<String> taken = new ArrayList<>();
 
         /** The step {@code at} fails with these words, or, without any, the thread is interrupted before it. */
-        Steps(int at, String failure) {
+        Steps(int at, String failure, boolean windows) {
             this.at = at;
             this.failure = failure;
+            this.windows = windows;
         }
+
+        @Override
+        boolean isWindows() { return windows; }
 
         private void step(String name) throws IOException {
             taken.add(name);
@@ -521,10 +539,22 @@ class CreateFilesTest {
 
     @Test
     void whicheverStepFailsNothingGoesOutBeforeBothFilesAreThereAndThereIsOneBatch() throws Exception {
-        int before = 0;
+        // The body is written and named, and the job file after it. Then both are read again. A link that fails ends
+        // nothing: then the name is taken in another way.
+        List<String> steps = List.of("create", "write", "sync", "look", "syncFolder",
+                "create", "write", "sync", "look", "syncFolder", "look", "content", "look", "look", "content", "look");
+        if (!SYSTEM.isWindows()) { assertThat(failsAtEveryStep(false)).isEqualTo(steps); }
+        // Windows syncs no folder: 14 steps there, and 16 elsewhere.
+        assertThat(failsAtEveryStep(true)).hasSize(14)
+                .isEqualTo(steps.stream().filter(step -> !step.equals("syncFolder")).toList());
+    }
+
+    /** Lets a create fail at each of its steps in turn, and gives those at which nothing had gone out. */
+    private List<String> failsAtEveryStep(boolean windows) throws IOException {
+        List<String> before = new ArrayList<>();
         for (int at = 1; ; at++) {
-            anotherWorld("step" + at);
-            Steps disk = new Steps(at, "unit: the disk is full");
+            anotherWorld("windows" + windows + at);
+            Steps disk = new Steps(at, "unit: the disk is full", windows);
             world.time.disk = disk;
             gateway.onCreate = this::bothFilesAreThere;
             Throwable thrown = catchThrowable(world::create);
@@ -535,20 +565,19 @@ class CreateFilesTest {
             }
             String step = at + " " + disk.taken.get(at - 1);
             if (gateway.bodies.isEmpty()) {
-                before++;
+                before.add(disk.taken.get(at - 1));
                 assertThat(thrown).as(step).isInstanceOf(IOException.class);
             }
             goesOnAsOneBatch();
         }
-        // The body's file and the job file: each made, written, synced and named, and read again before the send.
-        assertThat(before).isGreaterThan(14);
+        return before;
     }
 
     @Test
     void anInterruptAtAnyStepLeavesFilesThatGoOnAsOneBatch() throws Exception {
         for (int at = 1; ; at++) {
             anotherWorld("interrupted" + at);
-            Steps disk = new Steps(at, null);
+            Steps disk = new Steps(at, null, SYSTEM.isWindows());
             world.time.disk = disk;
             gateway.onCreate = this::bothFilesAreThere;
             Throwable thrown = catchThrowable(world::create);

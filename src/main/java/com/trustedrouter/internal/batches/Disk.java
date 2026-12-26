@@ -42,10 +42,15 @@ class Disk {
             "Operation not supported on socket", "Inappropriate ioctl for device");
 
     /** What a file is, by its name: not the target of a link. */
-    record Info(boolean isRegular, boolean isLink, long size, Object id, FileTime modified, FileTime created) {
-        /** Windows gives a file no id here, so there its time of creation stands for one. */
+    record Info(boolean isRegular, boolean isLink, long size, Object id, FileTime modified) {
+        /**
+         * Whether both are one file, where the system numbers its files. Windows gives no number here, so there
+         * a file is known by its size and the time of its last change alone, and one with the same bytes is
+         * taken for it. The time of creation would not help: Windows hands it on to a file that gets the name
+         * soon after.
+         */
         boolean isSameFile(Info other) {
-            return (id == null || other.id == null) ? created.equals(other.created) : id.equals(other.id);
+            return id == null || id.equals(other.id);
         }
 
         boolean isUnchanged(Info other) {
@@ -149,7 +154,7 @@ class Disk {
     Info look(Path file) throws IOException {
         BasicFileAttributes found = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         return new Info(found.isRegularFile(), found.isSymbolicLink(), found.size(), found.fileKey(),
-                found.lastModifiedTime(), found.creationTime());
+                found.lastModifiedTime());
     }
 
     /**
@@ -242,7 +247,9 @@ class Disk {
     Path removeChecked(Path file, Info checked) throws IOException {
         if (!checked.isUnchanged(look(file))) { return null; }
         Path temporary = temporaryName(file);
-        create(temporary);
+        // The name is taken first, so that the move cannot replace anything. Not on Windows, where a file cannot be
+        // moved over one that another program has open. The name is random there too.
+        if (!isWindows()) { create(temporary); }
         try {
             move(file, temporary);
         } catch (IOException failed) {

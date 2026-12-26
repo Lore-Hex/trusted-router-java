@@ -15,7 +15,11 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
@@ -265,14 +269,37 @@ class DiskTest {
         void run() throws IOException;
     }
 
+    /** Where the system numbers its files, {@code asLong} too: another file with as many bytes, made at the same moment. */
+    private static List<String> another(String text, String asLong) {
+        return WINDOWS ? List.of(text) : List.of(text, asLong);
+    }
+
+    @Test
+    void aFileIsKnownByItsNumberOrElseByItsSizeAndTime() {
+        FileTime time = FileTime.fromMillis(1_000);
+        Disk.Info first = new Disk.Info(true, false, 7, "first", time);
+        assertThat(first.isUnchanged(new Disk.Info(true, false, 7, "first", time))).isTrue();
+        assertThat(first.isUnchanged(new Disk.Info(true, false, 8, "first", time))).isFalse();
+        assertThat(first.isUnchanged(new Disk.Info(true, false, 7, "first", FileTime.fromMillis(1_001)))).isFalse();
+        assertThat(first.isUnchanged(new Disk.Info(true, false, 7, "second", time))).isFalse();
+        assertThat(first.isSameFile(new Disk.Info(true, false, 7, "second", time))).isFalse();
+        Disk.Info unnumbered = new Disk.Info(true, false, 7, null, time);
+        assertThat(unnumbered.isSameFile(new Disk.Info(true, false, 8, null, time))).isTrue();
+        assertThat(unnumbered.isUnchanged(new Disk.Info(true, false, 7, null, time))).isTrue();
+        assertThat(unnumbered.isUnchanged(new Disk.Info(true, false, 8, null, time))).isFalse();
+        assertThat(unnumbered.isUnchanged(new Disk.Info(true, false, 7, null, FileTime.fromMillis(1_001)))).isFalse();
+    }
+
     @Test
     void aFileThatChangesWhileItIsReadGivesNothing() throws Exception {
-        Files.write(file, utf8("12345"));
-        Path other = Files.write(folder.resolve("other"), utf8("67890"));
-        Disk swapped = before(() -> Disk.SYSTEM.move(other, file));
-        assertThat(swapped.read(file, 100).kind).isEqualTo(Disk.Kind.UNFIT);
-        assertThat(swapped.read(file, 100).data).isEqualTo(utf8("67890"));
-        Disk longer = before(() -> Files.write(file, utf8("123456")));
+        for (String text : another("678901", "67890")) {
+            Files.write(file, utf8("12345"));
+            Path other = Files.write(folder.resolve("other"), utf8(text));
+            Disk swapped = before(() -> Disk.SYSTEM.move(other, file));
+            assertThat(swapped.read(file, 100).kind).isEqualTo(Disk.Kind.UNFIT);
+            assertThat(swapped.read(file, 100).data).isEqualTo(utf8(text));
+        }
+        Disk longer = before(() -> Files.write(file, utf8("12345678")));
         assertThat(longer.read(file, 100).kind).isEqualTo(Disk.Kind.UNFIT);
         Disk shorter = before(() -> Files.write(file, utf8("1")));
         assertThat(shorter.read(file, 100).kind).isEqualTo(Disk.Kind.UNFIT);
@@ -307,6 +334,34 @@ class DiskTest {
         assertThat(file).hasContent("changed since");
     }
 
+    /** Its private name is new, and Windows can give a file the time of creation of one that had the name before. */
+    @Test
+    void cleanupRemovesAFileThatWasMadeLongAgo() throws Exception {
+        Files.write(file, utf8("checked"));
+        FileTime then = FileTime.from(Instant.now().minus(Duration.ofHours(1)));
+        Files.getFileAttributeView(file, BasicFileAttributeView.class).setTimes(null, null, then);
+        assertThat(Disk.SYSTEM.removeChecked(file, Disk.SYSTEM.look(file))).isNull();
+        assertThat(names()).isEmpty();
+    }
+
+    @Test
+    void onWindowsNoFileIsMovedOverAnother() throws Exception {
+        Files.write(file, utf8("checked"));
+        Disk windows = new Disk() {
+            @Override
+            boolean isWindows() {
+                return true;
+            }
+
+            @Override
+            void create(Path name) {
+                throw new AssertionError("nothing takes the private name first");
+            }
+        };
+        assertThat(windows.removeChecked(file, windows.look(file))).isNull();
+        assertThat(names()).isEmpty();
+    }
+
     /** Another file takes the name just before the move. */
     private Disk arriving(Step arrives, Step after) {
         return new Disk() {
@@ -322,11 +377,13 @@ class DiskTest {
 
     @Test
     void whatArrivesDuringCleanupIsPutBack() throws Exception {
-        Files.write(file, utf8("checked"));
-        Disk.Info checked = Disk.SYSTEM.look(file);
-        assertThat(arriving(() -> Files.write(file, utf8("arrived")), () -> { }).removeChecked(file, checked)).isNull();
-        assertThat(file).hasContent("arrived");
-        assertThat(names()).containsExactly("orders.sealed.json");
+        for (String text : another("arrived first", "arrived")) {
+            Files.write(file, utf8("checked"));
+            Disk.Info checked = Disk.SYSTEM.look(file);
+            assertThat(arriving(() -> Files.write(file, utf8(text)), () -> { }).removeChecked(file, checked)).isNull();
+            assertThat(file).hasContent(text);
+            assertThat(names()).containsExactly("orders.sealed.json");
+        }
 
         // Where it cannot be put back, it stays under its private name, which the caller is told.
         Disk.Info again = Disk.SYSTEM.look(file);

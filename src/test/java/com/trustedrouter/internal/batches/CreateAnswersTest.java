@@ -699,8 +699,8 @@ class CreateAnswersTest {
     }
 
     /** The first time that a file takes the job file's name, {@code then} comes right after it. */
-    private void afterTheJobFileIsReplaced(ThrowingCallable then) {
-        world.time.disk = new Disk() {
+    private void afterTheJobFileIsReplaced(boolean numbered, ThrowingCallable then) {
+        world.time.disk = new NumberedDisk(numbered) {
             private boolean done;
 
             @Override
@@ -719,7 +719,7 @@ class CreateAnswersTest {
         lostAfterItWasStored(world.orders());
         byte[] sealed = Files.readAllBytes(world.file());
         // Another program puts back what it had read before.
-        afterTheJobFileIsReplaced(() -> Files.write(world.file(), sealed));
+        afterTheJobFileIsReplaced(!Disk.SYSTEM.isWindows(), () -> Files.write(world.file(), sealed));
         assertThat(world.again().getState()).isEqualTo(SealedBatchState.SEALED);
         stays("sealed");
         // So the two are still a job, whose bytes can go again.
@@ -737,17 +737,25 @@ class CreateAnswersTest {
         assertThat(Files.readString(world.body())).isEqualTo("mine");
     }
 
+    /** Only a number of its own tells that it is another file, and Windows gives none. There it goes with the body. */
     @Test
     void aFileWithTheBodysBytesThatTakesItsNameWhileTheJobIsAcceptedStays() throws Exception {
-        lostAfterItWasStored(world.orders());
-        Object[] arrived = new Object[1];
-        afterTheJobFileIsReplaced(() -> {
-            Files.copy(world.body(), world.file("copy"));
-            arrived[0] = Disk.SYSTEM.look(world.file("copy"));
-            Files.move(world.file("copy"), world.body(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        });
-        assertThat(world.again().getState()).isEqualTo(SealedBatchState.ACCEPTED);
-        assertThat(world.names()).containsExactly("orders.sealed.body", "orders.sealed.json");
-        assertThat(Disk.SYSTEM.look(world.body()).isSameFile((Disk.Info) arrived[0])).isTrue();
+        for (boolean numbered : NumberedDisk.KINDS) {
+            anotherWorld(numbered ? 1 : 0);
+            lostAfterItWasStored(world.orders());
+            Object[] arrived = new Object[1];
+            afterTheJobFileIsReplaced(numbered, () -> {
+                Files.copy(world.body(), world.file("copy"));
+                arrived[0] = Disk.SYSTEM.look(world.file("copy"));
+                Files.move(world.file("copy"), world.body(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            });
+            assertThat(world.again().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+            if (numbered) {
+                assertThat(world.names()).containsExactly("orders.sealed.body", "orders.sealed.json");
+                assertThat(Disk.SYSTEM.look(world.body()).isSameFile((Disk.Info) arrived[0])).isTrue();
+            } else {
+                assertThat(world.names()).containsExactly("orders.sealed.json");
+            }
+        }
     }
 }
