@@ -69,6 +69,7 @@ class SharedVectorsTest {
         RUNNERS.put("job-file.json cases", SharedVectorsTest::jobFile);
         RUNNERS.put("sealing-document.json cases", SealingDocument::run);
         RUNNERS.put("primitives/hpke-rfc9180.json vectors", SharedVectorsTest::rfc9180);
+        RUNNERS.put("tool.json create_dry_run", entry -> VectorJobs.dryRun(entry, newFolder()));
         RUNNERS.put("tool.json results.cases", entry -> VectorJobs.results(entry, newFolder()));
         RUNNERS.put("tool.json verify.cases", entry -> VectorJobs.verify(entry, newFolder()));
         RUNNERS.put("gateway/pool-job.json cases", entry -> VectorJobs.poolJob(entry, newFolder()));
@@ -84,7 +85,6 @@ class SharedVectorsTest {
     /** Files and sets that no runner has, each with its reason. */
     private static final Map<String, String> NOT_RUN = Map.of(
             "README.md", "the vectors' documentation",
-            "tool.json create_dry_run", "not yet: the files that a create writes",
             "deletion-marker.json", "a stored object that only the gateway reads",
             "primitives/hpke-pq.json", "ML-KEM-768 and X-Wing, which this library does not carry",
             "primitives/mlkem768-accumulated.json", "ML-KEM-768, which this library does not carry");

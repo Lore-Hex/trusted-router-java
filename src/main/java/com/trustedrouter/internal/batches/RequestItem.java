@@ -37,6 +37,13 @@ public final class RequestItem {
         this.tooLong = longer;
     }
 
+    /** An item that is written already, and is sealed as it is. The shared vectors have some in other spellings. */
+    RequestItem(String customId, byte[] text) {
+        this.customId = customId;
+        this.text = text;
+        this.tooLong = false;
+    }
+
     /**
      * The caller's own name for the request.
      *

@@ -15,6 +15,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * A gateway, a client of it that goes by a stand-in for the Sigstore library, a folder for its files, and a time of
@@ -37,6 +38,7 @@ final class World {
         long late;
         final List<Long> pauses = new ArrayList<>();
         Disk disk = Disk.SYSTEM;
+        SecureRandom random = RANDOM;
 
         @Override
         long now() { return unix; }
@@ -52,6 +54,9 @@ final class World {
         }
 
         @Override
+        SecureRandom random() { return random; }
+
+        @Override
         Disk disk() { return disk; }
     }
 
@@ -65,6 +70,8 @@ final class World {
     final StandInGateway gateway = new StandInGateway();
     final Time time = new Time();
     final Path folder;
+    /** What Google answers. */
+    Supplier<byte[]> keySet = () -> Holder.json(gateway.epoch.keySet());
     /** Production's check of the sealing key, on what this world's trust hosts and Google answer. */
     RecipientChecker checker = new ProductionChecker(time, () -> this::evidence, () -> StandInSigstore.of(AUTHORITY), 30_000);
 
@@ -75,7 +82,7 @@ final class World {
 
     private byte[] evidence(String url, int limit) {
         if (url.endsWith(ProductionChecker.LIST_PATH)) { return LIST; }
-        return url.endsWith(ProductionChecker.BUNDLE_PATH) ? BUNDLE : Holder.json(gateway.epoch.keySet());
+        return url.endsWith(ProductionChecker.BUNDLE_PATH) ? BUNDLE : keySet.get();
     }
 
     Batches batches() {

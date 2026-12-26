@@ -86,6 +86,67 @@ final class VectorJobs {
         assertThat(world.gateway.readAnswers).isEmpty();
     }
 
+    /**
+     * What a create writes and sends when it draws what the vector gives: the two files, byte for byte. The vectors'
+     * gateway takes no sealed batches, so the create ends there.
+     */
+    static void dryRun(Case entry, Path folder) throws Exception {
+        assertThat(entry.value().keySet()).containsExactly("variant", "args", "api_key", "requests_jsonl", "suite",
+                "result_suite", "randomness", "expect");
+        JsonObject expect = entry.object("expect");
+        List<String> args = entry.list("args").asList().stream().map(JsonElement::getAsString).toList();
+        World world = new World(folder);
+        Path file = world.file(args.get(args.indexOf("--job") + 1));
+        if (!entry.text("suite").equals(Vectors.X25519)) {
+            // This library seals to X25519 alone. Another client's job file opens here with a result key of X25519.
+            Files.writeString(file, expect.get("job_file_json").getAsString());
+            if (entry.text("result_suite").equals(Vectors.X25519)) {
+                made(entry, world.batches().open(file));
+            } else {
+                refused("xwing_unavailable", () -> world.batches().open(file));
+            }
+            return;
+        }
+        JsonObject evidence = Vectors.file(SealingDocument.FILE);
+        JsonObject valid = evidence.getAsJsonObject("valid");
+        world.time.unix = evidence.get("now").getAsLong();
+        world.gateway.apiKey = entry.text("api_key");
+        TrustFetch hosts = (url, limit) -> utf8(url.endsWith(ProductionChecker.LIST_PATH) ? valid.get("custody_list_json").getAsString()
+                : url.endsWith(ProductionChecker.BUNDLE_PATH) ? valid.get("custody_bundle_json").getAsString()
+                : evidence.get("jwks_json").getAsString());
+        StandInSigstore library = new StandInSigstore(SealingDocument::withoutTheLogs);
+        world.checker = new ProductionChecker(world.time, () -> hosts, () -> library, 30_000);
+        world.gateway.keyAnswers.add(always(reply(200, valid.get("answer_json").getAsString())));
+        world.gateway.createAnswers.add(always(reply(400, StandInGateway.error("bad_request", "seal"))));
+        JsonObject drawn = entry.object("randomness");
+        world.time.random = Vectors.fixed(hex(drawn.get("result_seed_hex").getAsString()),
+                hex(drawn.get("seal_id_hex").getAsString()), hex(drawn.get("ikm_e_hex").getAsString()));
+        List<RequestItem> lines = entry.text("requests_jsonl").lines()
+                .map(line -> new RequestItem(parse(line).get("custom_id").getAsString(), utf8(line))).toList();
+        assertThat(lines.stream().map(line -> string(line.text)))
+                .containsExactlyElementsOf(expect.getAsJsonArray("plaintexts").asList().stream().map(JsonElement::getAsString).toList());
+        NewBatch batch = new NewBatch(file, args.get(args.indexOf("--endpoint") + 1), args.get(args.indexOf("--model") + 1),
+                lines, null, true, null, null, Duration.ofMinutes(5));
+        refused("sealed_batches_not_taken",
+                () -> BatchRuntime.withoutProductionTrust(world.time, world.gateway, world.checker).create(batch));
+        JsonObject printed = made(entry, world.batches().open(file));
+        assertThat(Files.readString(file)).isEqualTo(expect.get("job_file_json").getAsString());
+        assertThat(Files.readString(world.file(printed.get("body_file").getAsString())))
+                .isEqualTo(expect.get("body_file").getAsString());
+        assertThat(string(world.sent(0))).isEqualTo(expect.get("body_file").getAsString());
+        assertThat(world.gateway.asked).containsExactly(StandInGateway.KEY, StandInGateway.CREATE);
+    }
+
+    /** The job says of itself what the tool printed. */
+    private static JsonObject made(Case entry, SealedBatchJob job) {
+        JsonObject printed = parse(entry.object("expect").get("stdout").getAsString());
+        assertThat(job.getId()).isEqualTo(printed.get("batch_id").getAsString());
+        assertThat(job.getSuite()).isEqualTo(printed.get("suite").getAsString());
+        assertThat(job.getResultSuite()).isEqualTo(printed.get("result_suite").getAsString());
+        assertThat(job.getJobFile().getFileName()).hasToString(printed.get("job_file").getAsString());
+        return printed;
+    }
+
     /** One saved answer, verified without the network. */
     static void verify(Case entry, Path folder) throws Exception {
         World world = new World(folder);
@@ -151,6 +212,7 @@ final class VectorJobs {
             // elsewhere it takes every step but the opening of the answers.
             refused("xwing_unavailable", () -> held(entry, Files.createDirectory(folder.resolve("unwritten")), null));
         }
+        created(entry, held(entry, Files.createDirectory(folder.resolve("created")), opens ? null : "kept elsewhere"));
         World world = held(entry, folder, opens ? null : "kept elsewhere");
         String id = entry.text("batch_id");
         SealedBatchJob job = world.batches().open(world.file());
@@ -161,6 +223,19 @@ final class VectorJobs {
         results(entry, world, opens);
         assertThat(world.gateway.asked).hasSize(4).containsOnly("GET /api/beta/batches/" + id);
         assertThat(world.gateway.readAnswers).isEmpty();
+    }
+
+    /** The stored create goes out as the case has it, and the case's own answer settles it. */
+    private static void created(Case entry, World world) throws Exception {
+        world.gateway.createAnswers.add(always(reply(202, entry.text("create_response_json"))));
+        SealedBatchJob job = world.again();
+        assertThat(job.getId()).isEqualTo(entry.text("batch_id"));
+        assertThat(job.getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        assertThat(world.gateway.asked).containsExactly(StandInGateway.CREATE);
+        assertThat(string(world.sent(0))).isEqualTo(entry.text("create_body_json"));
+        JsonObject seal = parse(entry.text("create_response_json")).getAsJsonObject("seal");
+        assertThat(world.stored().get("receipt")).isEqualTo(seal.get("receipt"));
+        assertThat(world.body()).doesNotExist();
     }
 
     /** While it runs, and until it has ended. */

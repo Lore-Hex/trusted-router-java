@@ -11,6 +11,8 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import com.trustedrouter.batches.SealedBatchException.SealingKeyException;
 import com.trustedrouter.errors.InternalException;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -21,6 +23,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /** The production check: what it fetches and in what order, and when it updates the Sigstore root. */
@@ -155,6 +159,23 @@ class ProductionCheckerTest {
         ProductionChecker without = new ProductionChecker(time,
                 () -> { throw Check.refuse(2, "trust_client_unavailable", "none"); }, () -> library, 30_000);
         refusedAt(2, "trust_client_unavailable", "no authorities", () -> check(without));
+    }
+
+    /** This is all that the sources read of the platform. No option, variable or property changes a check or skips one. */
+    @Test
+    void nothingOutsideTheCodeChangesACheck() throws Exception {
+        Pattern outside = Pattern.compile("getenv|getProperty\\([^,)]*|TrustedRouterOptions|ServiceLoader|Class\\.forName\\([^)]*");
+        List<String> found = new ArrayList<>();
+        for (String folder : List.of("batches", "internal/batches")) {
+            try (Stream<Path> files = Files.list(Path.of("src/main/java/com/trustedrouter", folder))) {
+                for (Path file : files.toList()) {
+                    outside.matcher(Files.readString(file)).results()
+                            .forEach(use -> found.add(file.getFileName() + " " + use.group()));
+                }
+            }
+        }
+        assertThat(found).containsExactlyInAnyOrder("Disk.java getProperty(\"os.name\"", "DirectFetch.java getProperty(\"java.home\"",
+                "Sigstore.java Class.forName(\"com.trustedrouter.internal.batches.SigstoreLibrary\"");
     }
 
     // --- the root's updates --------------------------------------------------------------------------------------------

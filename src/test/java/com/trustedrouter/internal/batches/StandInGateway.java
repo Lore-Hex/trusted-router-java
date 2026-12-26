@@ -370,6 +370,7 @@ final class StandInGateway implements Gateway {
 
     @Override
     public Reply create(byte[] body) throws IOException {
+        SingleSender.requireRunning();
         bodies.add(body.clone());
         onCreate.accept(body);
         Answer next = createAnswers.poll();
