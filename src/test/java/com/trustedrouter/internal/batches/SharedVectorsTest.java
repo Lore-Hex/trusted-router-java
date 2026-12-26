@@ -32,6 +32,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DynamicContainer;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
@@ -41,7 +42,8 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * The shared vectors of sealed batches, run by this library. {@link #RUNNERS} has every set of cases, and
  * {@link #everySet} runs every case of each one, so none can be left out: {@link #theInventoryIsComplete}
- * looks for the sets in the files themselves, and names what is not run with its reason.
+ * looks for the sets in the files themselves, and names what is not run with its reason, and {@link
+ * #everyCaseWasTaken} counts afterwards what was really run.
  */
 class SharedVectorsTest {
     interface Runner {
@@ -67,7 +69,7 @@ class SharedVectorsTest {
         RUNNERS.put("answers.json partial_read.expect.reported", SharedVectorsTest::partialReported);
         RUNNERS.put("spelling.json objects", SharedVectorsTest::oneSpelling);
         RUNNERS.put("job-file.json cases", SharedVectorsTest::jobFile);
-        RUNNERS.put("sealing-document.json cases", SealingDocument::run);
+        RUNNERS.put("sealing-document.json cases", entry -> SealingDocument.run(entry, newFolder()));
         RUNNERS.put("primitives/hpke-rfc9180.json vectors", SharedVectorsTest::rfc9180);
         RUNNERS.put("tool.json create_dry_run", entry -> VectorJobs.dryRun(entry, newFolder()));
         RUNNERS.put("tool.json results.cases", entry -> VectorJobs.results(entry, newFolder()));
@@ -102,6 +104,43 @@ class SharedVectorsTest {
                     "cases"),
             "tool.json", Set.of("set", "about", "create_dry_run", "results", "verify"),
             "gateway/pool-job.json", Set.of("set", "about", "cases"));
+    /**
+     * The cases of which a part is left out here: it needs X-Wing, or the Sigstore library (whose own tests run it), or
+     * it is about what only the gateway stores.
+     */
+    private static final Set<String> IN_PART = Set.of("""
+            epochs.json epochs epoch
+            epochs.json epochs other-epoch
+            sealing.json cases 1:managed-xwing
+            sealing.json cases 3:pool-xwing
+            sealing.json cases 4:managed-xwing-result-x25519
+            sealing.json bodies_that_are_refused 11:result_key_xwing_mlkem_not_reduced
+            sealing.json bodies_that_are_refused 12:result_key_xwing_x25519_half_of_small_order
+            receipt-refusal-detail.json cases 1:managed-xwing
+            receipt-refusal-detail.json cases 3:pool-xwing
+            receipt-refusal-detail.json answers_as_received 39:400_with_another_member
+            receipt-refusal-detail.json answers_as_received 43:400_with_an_escape_in_a_member_name
+            receipt-refusal-detail.json answers_as_received 44:400_in_its_one_spelling
+            receipt-refusal-detail.json answers_as_received 45:400_in_another_order
+            receipt-refusal-detail.json answers_as_received 46:400_sig_given_twice_last_right
+            answers.json cases 1:managed-xwing
+            answers.json cases 3:pool-xwing
+            job-file.json cases 6:xwing_sealed
+            job-file.json cases 7:xwing_accepted
+            job-file.json cases 8:xwing_refused
+            job-file.json cases 9:xwing_external
+            job-file.json cases 10:xwing_replaces
+            job-file.json cases 11:xwing_seed_not_of_its_public_key
+            tool.json create_dry_run 0:create_dry_run_xwing
+            tool.json create_dry_run 2:create_dry_run_xwing_with_an_x25519_result_key
+            gateway/pool-job.json cases 1:pool-xwing-refused
+            sealing-document.json cases 35:bundle_whose_ct_log_did_not_sign_its_sct
+            sealing-document.json cases 39:bundle_whose_log_did_not_sign_it
+            spelling.json objects 2:stored receipt
+            spelling.json objects 5:manifest, v 2
+            spelling.json objects 6:stored answer
+            spelling.json objects 9:deletion marker
+            """.split("\n"));
     /** Objects of spelling.json that only the gateway reads or writes. */
     private static final Set<String> STORAGE_ONLY =
             Set.of("stored receipt", "manifest, v 2", "stored answer", "deletion marker");
@@ -113,13 +152,43 @@ class SharedVectorsTest {
             "answer as returned", Schema.RETURNED_ANSWER,
             "final summary", Schema.FINAL_SUMMARY);
 
+    /** Each case whose runner came to its end, after the name of its set. */
+    private static final Set<String> TAKEN = new TreeSet<>();
+    /** Those of them that this library takes only in part. */
+    private static final Set<String> TAKEN_IN_PART = new TreeSet<>();
+    /** The case that runs now. */
+    private static String current = "";
+
     @TestFactory
     Stream<DynamicContainer> everySet() {
         return RUNNERS.entrySet().stream().map(set -> {
             String[] place = set.getKey().split(" ", 2);
             return DynamicContainer.dynamicContainer(set.getKey(), Vectors.cases(place[0], place[1]).stream()
-                    .map(entry -> DynamicTest.dynamicTest(entry.id(), () -> set.getValue().run(entry))));
+                    .map(entry -> DynamicTest.dynamicTest(entry.id(), () -> {
+                        current = set.getKey() + " " + entry.id();
+                        set.getValue().run(entry);
+                        TAKEN.add(current);
+                    })));
         });
+    }
+
+    /** For a runner that leaves out a part of its case: {@link #IN_PART} says why. */
+    static void inPart() {
+        TAKEN_IN_PART.add(current);
+    }
+
+    /** Every case of every set was run, by the files' own numbers, and only those that are named here in part. */
+    @AfterAll
+    static void everyCaseWasTaken() {
+        // When one other test is asked for, no case is run.
+        if (current.isEmpty()) { return; }
+        for (String set : RUNNERS.keySet()) {
+            String[] place = set.split(" ", 2);
+            JsonElement cases = Vectors.at(place[0], place[1]);
+            int size = cases instanceof JsonObject members ? members.size() : cases.getAsJsonArray().size();
+            assertThat(TAKEN.stream().filter(name -> name.startsWith(set + " "))).as(set).hasSize(size);
+        }
+        assertThat(TAKEN_IN_PART).containsExactlyInAnyOrderElementsOf(IN_PART);
     }
 
     @Test
@@ -166,6 +235,7 @@ class SharedVectorsTest {
     }
 
     private static void refusedAsXwing(ThrowingCallable call) {
+        inPart();
         assertThatThrownBy(call).isInstanceOf(SealedCryptoUnavailableException.class)
                 .hasMessageContaining("X-Wing").hasMessageContaining("ML-KEM-768");
         refused("xwing_unavailable", call);
@@ -450,15 +520,19 @@ class SharedVectorsTest {
             assertThat(shown.index()).isEqualTo(detail.get("index").getAsInt());
             assertThat(shown.rule()).isEqualTo(detail.get("rule").getAsString());
             assertThat(shown.message()).isEqualTo(detail.get("message").getAsString());
+        } else {
+            inPart();
         }
         for (Case bad : Vectors.cases(detail.get("details_that_must_not_be_shown"))) {
             BatchView checked = bad.text("checked_by").equals("this_batch") ? view : other;
-            refused(bad.object("expect").get("reason").getAsString(), bad.id(), () -> {
-                Evidence held = Evidence.detail(checked, utf8(bad.text("detail_json")));
-                // What is left of an X-Wing case needs X-Wing.
-                if (opener == null) { throw new SealedFormatException("detail_plaintext", "", null); }
-                held.openDetail(opener);
-            });
+            String reason = bad.object("expect").get("reason").getAsString();
+            byte[] given = utf8(bad.text("detail_json"));
+            if (opener == null && reason.equals("detail_plaintext")) {
+                // Its signature holds. What is wrong in it would need X-Wing to open.
+                assertThat(Evidence.detail(checked, given).kind).as(bad.id()).isEqualTo(Evidence.Kind.DETAIL);
+                continue;
+            }
+            refused(reason, bad.id(), () -> Evidence.detail(checked, given).openDetail(opener));
         }
     }
 
@@ -491,8 +565,8 @@ class SharedVectorsTest {
         }
         Evidence read = Evidence.ofCreate(view, status, body);
         Opener opener = openerOf(name);
-        if (read.kind == Evidence.Kind.DETAIL && opener != null) {
-            assertThat(read.openDetail(opener).rule()).isNotEmpty();
+        if (read.kind == Evidence.Kind.DETAIL) {
+            if (opener == null) { inPart(); } else { assertThat(read.openDetail(opener).rule()).isNotEmpty(); }
         }
         if (expect.has("code")) {
             assertThat(read.kind).isEqualTo(Evidence.Kind.UNSIGNED);
@@ -537,6 +611,8 @@ class SharedVectorsTest {
             Hpke.KeyPair pair = Hpke.KeyPair.fromSeed(hex(resultKey.get("seed_hex").getAsString()));
             assertThat(Bytes.hex(pair.privateHalf)).isEqualTo(resultKey.get("private_hex").getAsString());
             assertThat(Bytes.base64(pair.publicHalf)).isEqualTo(resultKey.get("public_b64").getAsString());
+        } else {
+            inPart();
         }
         String summary = entry.object("summary").get("json").getAsString();
         assertThat(Bytes.hex(Canonical.summary(view.batchId, utf8(summary))))
@@ -667,6 +743,7 @@ class SharedVectorsTest {
         Schema schema = SCHEMAS.get(entry.text("object"));
         if (schema == null) {
             assertThat(STORAGE_ONLY).contains(entry.text("object"));
+            inPart();
             return;
         }
         byte[] valid = utf8(entry.text("valid_json"));
@@ -718,7 +795,11 @@ class SharedVectorsTest {
         assertThat(string(job.encode())).isEqualTo(
                 expect.get("written_as_read").getAsBoolean() ? text : expect.get("writer_json").getAsString());
         assertThat(job.checkedBytes()).isEqualTo(job.encode());
-        if (!entry.value().has("answer") || job.resultKey.suite != Suite.X25519) { return; }
+        if (!entry.value().has("answer")) { return; }
+        if (job.resultKey.suite != Suite.X25519) {
+            inPart();
+            return;
+        }
         assertThat(job.resultKey.seed == null).isEqualTo(job.resultKey.external != null);
         Opener opener = job.resultKey.seed == null
                 ? Vectors.openerWith(hex(entry.object("result_key").get("private_hex").getAsString()))

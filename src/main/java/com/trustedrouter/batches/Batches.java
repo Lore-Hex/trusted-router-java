@@ -88,8 +88,9 @@ public final class Batches {
     /**
      * Makes a sealed batch.
      *
-     * <p>A request goes to a confidential provider unless its body names another level in {@code
-     * provider.min_privacy}. A provider that is not confidential sees that request and its answer.
+     * <p>By default, each request goes to a confidential provider. Its body can allow others, in {@code
+     * provider.min_privacy}. If it goes to one that is not confidential, that provider sees the request and its
+     * answer, and TrustedRouter may be able to see them through its account with that provider.
      *
      * <p>The library gets the sealing key and checks it, seals, writes the job file and the sealed body beside it
      * (its name with {@code .body}), sends the create, checks the signed receipt, marks the job file accepted and
@@ -159,10 +160,11 @@ public final class Batches {
      *
      * @param jobFile the job file
      * @return the job, whose create was accepted
-     * @throws SealedJobFileException when a file does not hold together, or the body is another batch's
+     * @throws SealedJobFileException when a file cannot be read or does not hold together, or the body is another
+     *     batch's
      * @throws SealedCreateException when the create is not known to be accepted, or the client has another API key
      * @throws SealedCryptoUnavailableException when this platform lacks what the job needs
-     * @throws IOException when the system cannot read or write the files, or the call was ended
+     * @throws IOException when the system cannot write the files, or the call was ended
      */
     public SealedBatchJob create(Path jobFile) throws IOException {
         return create(StoredSealedBatch.builder().jobFile(jobFile).build());
@@ -173,10 +175,11 @@ public final class Batches {
      *
      * @param batch the stored batch
      * @return the job, whose create was accepted
-     * @throws SealedJobFileException when a file does not hold together, or the body is another batch's
+     * @throws SealedJobFileException when a file cannot be read or does not hold together, or the body is another
+     *     batch's
      * @throws SealedCreateException when the create is not known to be accepted, or the client has another API key
      * @throws SealedCryptoUnavailableException when this platform lacks what the job needs
-     * @throws IOException when the system cannot read or write the files, or the call was ended
+     * @throws IOException when the system cannot write the files, or the call was ended
      */
     public SealedBatchJob create(StoredSealedBatch batch) throws IOException {
         return new SealedBatchJob(runtime.create(batch.jobFile, batch.resultKey, batch.timeout));
@@ -187,9 +190,9 @@ public final class Batches {
      *
      * @param jobFile the job file
      * @return the job
-     * @throws SealedJobFileException when there is no such file, or it does not hold together
+     * @throws SealedJobFileException when there is no such file, or it cannot be read or does not hold together
      * @throws SealedCryptoUnavailableException when this platform lacks what the job needs
-     * @throws IOException when the system cannot read it
+     * @throws IOException only as one of the kinds above
      */
     public SealedBatchJob open(Path jobFile) throws IOException {
         return open(jobFile, null);
@@ -201,9 +204,9 @@ public final class Batches {
      * @param jobFile the job file
      * @param resultKey the result key, or null when the job file has it
      * @return the job
-     * @throws SealedJobFileException when there is no such file, or it does not hold together
+     * @throws SealedJobFileException when there is no such file, or it cannot be read or does not hold together
      * @throws SealedCryptoUnavailableException when this platform lacks what the job needs
-     * @throws IOException when the system cannot read it
+     * @throws IOException only as one of the kinds above
      */
     public SealedBatchJob open(Path jobFile, ExternalResultKey resultKey) throws IOException {
         return new SealedBatchJob(runtime.open(jobFile, resultKey));

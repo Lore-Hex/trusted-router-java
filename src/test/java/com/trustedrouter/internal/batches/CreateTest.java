@@ -382,6 +382,16 @@ class CreateTest {
         unsealable(List.of(BatchRequest.of("\ud800", new JsonObject())), 0, "a request that is not JSON");
     }
 
+    /** The object around a body, with its custom id, is a level too. */
+    @Test
+    void aBodyWith999LevelsIsSealedAndOneWithMoreIsNot() throws Exception {
+        JsonObject deepest = new JsonObject();
+        for (int level = 1; level < 999; level++) { deepest = body("a", deepest); }
+        unsealable(List.of(BatchRequest.of("a", body("a", deepest))), 0, "a request that is not JSON");
+        world.create(world.orders().requests(List.of(BatchRequest.of("a", deepest))));
+        assertThat(string(world.held().requests.get(0))).endsWith("{}" + "}".repeat(999));
+    }
+
     @Test
     void aRequestIsWhatItWasWhenItWasMade() throws Exception {
         assertThatThrownBy(() -> BatchRequest.of(null, new JsonObject())).isInstanceOf(NullPointerException.class);

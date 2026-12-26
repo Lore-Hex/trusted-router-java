@@ -2,7 +2,12 @@ package com.trustedrouter.batches;
 
 import com.google.gson.JsonObject;
 
-/** One answer, verified and opened. Its text form shows nothing of the request or the answer. */
+/**
+ * One answer, verified and opened. Its text form shows nothing of the request or the answer.
+ *
+ * <p>{@link #getPlaintext()} has every answer as it opened. The library reads the name, the response and the
+ * error from it when it is JSON with 1000 nested levels at most. Of any other answer all three are null.
+ */
 public final class SealedBatchResult {
     private final int index;
     private final String customId;
@@ -41,21 +46,21 @@ public final class SealedBatchResult {
     /**
      * The request's own name, as the answer repeats it.
      *
-     * @return the {@code custom_id}, or null when the answer has none
+     * @return the {@code custom_id}, or null when the library reads none in the answer
      */
     public String getCustomId() { return customId; }
 
     /**
      * The response, with its {@code status_code} and {@code body}.
      *
-     * @return the response, or null when the answer has none that is an object
+     * @return the response, or null when the library reads none in the answer that is an object
      */
     public JsonObject getResponse() { return response; }
 
     /**
      * Why there is no response.
      *
-     * @return the error, or null when the answer has none that is an object
+     * @return the error, or null when the library reads none in the answer that is an object
      */
     public JsonObject getError() { return error; }
 
@@ -67,7 +72,7 @@ public final class SealedBatchResult {
     public String getRun() { return run; }
 
     /**
-     * The answer as it opened. The name, the response and the error are read from it.
+     * The answer as it opened, whatever it is.
      *
      * @return a copy of the bytes
      */

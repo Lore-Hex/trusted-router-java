@@ -7,12 +7,14 @@ import com.trustedrouter.errors.TrustedRouterException;
  *
  * <p>Every one carries {@link #getReason()}, a short stable word for the rule or the answer that
  * stopped the call, and a message in plain words. Neither ever holds a result key's seed, a shared
- * secret, an API key, a request or an opened answer. What an answer of the gateway says is signed by
- * nobody unless the text says so: such an answer is named by its status and its code, and it is
- * never quoted, so {@link #getPayload()} is always null here. One error holds private text of another
- * kind: {@link SealedRequestRejectedException} carries the rule and the message that the gateway
- * sealed to this client about a request that is not valid, and they can quote from that request (its
- * {@code custom_id}, for one).
+ * secret, an API key or an opened answer, and with one exception no message holds anything of a
+ * request: {@link SealedRequestRejectedException} says what the gateway sealed to this client about a
+ * request that is not valid, which can quote from that request (its {@code custom_id}, for one). Log
+ * {@code getReason()} alone where that would be too much.
+ *
+ * <p>What an answer of the gateway says is signed by nobody unless the text says so: such an answer is
+ * named by its status and its code, and it is never quoted, so {@link #getPayload()} is always null
+ * here.
  *
  * <p>{@link #getStatusCode()} is the HTTP status of the answer that the error is about, or 0 when it
  * is about none.
@@ -20,7 +22,8 @@ import com.trustedrouter.errors.TrustedRouterException;
  * <p>A sealed call can also throw what is not about the batch: an {@link IllegalArgumentException}
  * for arguments that do not go together, the file system's own {@link java.io.IOException} for a file
  * that cannot be written, and {@link com.trustedrouter.errors.InternalException} with the status 499
- * when the call was cancelled or its thread was interrupted.
+ * when the call was cancelled or its thread was interrupted. A job file or a stored body that cannot be
+ * read is a {@link SealedJobFileException}.
  */
 public class SealedBatchException extends TrustedRouterException {
     private static final long serialVersionUID = 1L;

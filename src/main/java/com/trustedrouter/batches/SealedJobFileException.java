@@ -1,8 +1,8 @@
 package com.trustedrouter.batches;
 
 /**
- * A job file or its stored body that is not in its form, is not there, or does not hold together (a
- * seed that does not give its public key, among others).
+ * A job file or its stored body that is not there, cannot be read, is not in its form, or does not hold
+ * together (a seed that does not give its public key, among others).
  */
 public final class SealedJobFileException extends SealedBatchException {
     private static final long serialVersionUID = 1L;

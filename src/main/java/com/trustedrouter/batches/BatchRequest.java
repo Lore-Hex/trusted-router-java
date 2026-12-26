@@ -15,8 +15,8 @@ public final class BatchRequest {
      * A request. It is written down as it is now: what you change in {@code body} later changes nothing in it.
      *
      * <p>A body that JSON cannot say (a number that is not finite, half of a surrogate pair, an object that
-     * holds itself, or one that is more than 1000 deep) is refused when the batch is made, by the request's
-     * position.
+     * holds itself, or one that has 1000 nested levels or more) is refused when the batch is made, by the
+     * request's position.
      *
      * @param customId your own name for the request, which its answer carries
      * @param body the endpoint's request body

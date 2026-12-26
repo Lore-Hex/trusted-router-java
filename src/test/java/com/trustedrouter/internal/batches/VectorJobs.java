@@ -99,6 +99,7 @@ final class VectorJobs {
         Path file = world.file(args.get(args.indexOf("--job") + 1));
         if (!entry.text("suite").equals(Vectors.X25519)) {
             // This library seals to X25519 alone. Another client's job file opens here with a result key of X25519.
+            SharedVectorsTest.inPart();
             Files.writeString(file, expect.get("job_file_json").getAsString());
             if (entry.text("result_suite").equals(Vectors.X25519)) {
                 made(entry, world.batches().open(file));
@@ -107,16 +108,8 @@ final class VectorJobs {
             }
             return;
         }
-        JsonObject evidence = Vectors.file(SealingDocument.FILE);
-        JsonObject valid = evidence.getAsJsonObject("valid");
-        world.time.unix = evidence.get("now").getAsLong();
+        SealingDocument.offer(world, Vectors.file(SealingDocument.FILE).getAsJsonObject("valid"), SealingDocument.withoutTheLogs());
         world.gateway.apiKey = entry.text("api_key");
-        TrustFetch hosts = (url, limit) -> utf8(url.endsWith(ProductionChecker.LIST_PATH) ? valid.get("custody_list_json").getAsString()
-                : url.endsWith(ProductionChecker.BUNDLE_PATH) ? valid.get("custody_bundle_json").getAsString()
-                : evidence.get("jwks_json").getAsString());
-        StandInSigstore library = new StandInSigstore(SealingDocument::withoutTheLogs);
-        world.checker = new ProductionChecker(world.time, () -> hosts, () -> library, 30_000);
-        world.gateway.keyAnswers.add(always(reply(200, valid.get("answer_json").getAsString())));
         world.gateway.createAnswers.add(always(reply(400, StandInGateway.error("bad_request", "seal"))));
         JsonObject drawn = entry.object("randomness");
         world.time.random = Vectors.fixed(hex(drawn.get("result_seed_hex").getAsString()),
@@ -210,6 +203,7 @@ final class VectorJobs {
         if (!opens) {
             // Without ML-KEM-768 the library takes no job file with this key's seed. With the key kept
             // elsewhere it takes every step but the opening of the answers.
+            SharedVectorsTest.inPart();
             refused("xwing_unavailable", () -> held(entry, Files.createDirectory(folder.resolve("unwritten")), null));
         }
         created(entry, held(entry, Files.createDirectory(folder.resolve("created")), opens ? null : "kept elsewhere"));

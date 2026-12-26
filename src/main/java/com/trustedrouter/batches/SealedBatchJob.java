@@ -54,8 +54,9 @@ public final class SealedBatchJob {
      * What the job file says now. No network.
      *
      * @return the state
-     * @throws SealedJobFileException when the file is gone, does not hold together, or holds another batch
-     * @throws IOException when the system cannot read it
+     * @throws SealedJobFileException when the file is gone, cannot be read, does not hold together, or holds
+     *     another batch
+     * @throws IOException only as one of the kinds above
      */
     public SealedBatchState getState() throws IOException { return opened.state(); }
 
@@ -65,8 +66,8 @@ public final class SealedBatchJob {
      * @return what the read found
      * @throws SealedBatchReadException when no usable answer came
      * @throws SealedFormatException when the answer does not have its form, or its summary fails a check
-     * @throws SealedJobFileException when the job file does not hold this batch any more
-     * @throws IOException when the system cannot read or write the files, or the call was ended
+     * @throws SealedJobFileException when the job file cannot be read, or does not hold this batch any more
+     * @throws IOException when the system cannot write the job file, or the call was ended
      */
     public SealedBatchStatus refresh() throws IOException { return refresh(READ_TIMEOUT); }
 
@@ -80,8 +81,8 @@ public final class SealedBatchJob {
      * @return what the read found
      * @throws SealedBatchReadException when no usable answer came
      * @throws SealedFormatException when the answer does not have its form, or its summary fails a check
-     * @throws SealedJobFileException when the job file does not hold this batch any more
-     * @throws IOException when the system cannot read or write the files, or the call was ended
+     * @throws SealedJobFileException when the job file cannot be read, or does not hold this batch any more
+     * @throws IOException when the system cannot write the job file, or the call was ended
      */
     public SealedBatchStatus refresh(Duration timeout) throws IOException { return opened.refresh(timeout); }
 
@@ -102,8 +103,8 @@ public final class SealedBatchJob {
      * @throws SealedBatchReadException with the outcome {@code TIMEOUT} when the job had not ended in time,
      *     or when a read had no usable answer
      * @throws SealedFormatException when an answer does not have its form, or its summary fails a check
-     * @throws SealedJobFileException when the job file does not hold this batch any more
-     * @throws IOException when the system cannot read or write the files, or the call was ended
+     * @throws SealedJobFileException when the job file cannot be read, or does not hold this batch any more
+     * @throws IOException when the system cannot write the job file, or the call was ended
      */
     public SealedBatchStatus await(Duration timeout) throws IOException { return opened.awaitEnd(timeout); }
 
@@ -113,8 +114,8 @@ public final class SealedBatchJob {
      * @return the answers in the order of the requests
      * @throws SealedBatchReadException when the job has not ended, or no usable answer came
      * @throws SealedCheckException when the summary, the set of answers or a signature fails its check
-     * @throws SealedJobFileException when the job file does not hold this batch any more
-     * @throws IOException when the system cannot read or write the files, or the call was ended
+     * @throws SealedJobFileException when the job file cannot be read, or does not hold this batch any more
+     * @throws IOException when the system cannot write the job file, or the call was ended
      */
     public SealedBatchResults results() throws IOException { return results(READ_TIMEOUT); }
 
@@ -132,8 +133,8 @@ public final class SealedBatchJob {
      * @return the answers in the order of the requests
      * @throws SealedBatchReadException when the job has not ended, or no usable answer came
      * @throws SealedCheckException when the summary, the set of answers or a signature fails its check
-     * @throws SealedJobFileException when the job file does not hold this batch any more
-     * @throws IOException when the system cannot read or write the files, or the call was ended
+     * @throws SealedJobFileException when the job file cannot be read, or does not hold this batch any more
+     * @throws IOException when the system cannot write the job file, or the call was ended
      */
     public SealedBatchResults results(Duration timeout) throws IOException { return opened.results(timeout); }
 
@@ -144,8 +145,8 @@ public final class SealedBatchJob {
      * @param saved the answer's bytes
      * @return the signed summary
      * @throws SealedFormatException when the bytes do not have their form, or a check refuses them
-     * @throws SealedJobFileException when the job file does not hold this batch any more
-     * @throws IOException when the system cannot read the job file
+     * @throws SealedJobFileException when the job file cannot be read, or does not hold this batch any more
+     * @throws IOException only as one of the kinds above
      */
     public SealedBatchSummary verify(byte[] saved) throws IOException { return opened.verify(saved); }
 

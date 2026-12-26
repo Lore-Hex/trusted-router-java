@@ -5,7 +5,8 @@ package com.trustedrouter.batches;
  * result key.
  *
  * <p>{@link #getRule()} and {@link #getDetailMessage()} are for people to read. Nothing should be
- * decided by them. They, and this error's message, can quote from the request.
+ * decided by them. They, and this error's message, can quote from the request: where that must not be
+ * seen, log {@link #getReason()} alone.
  */
 public final class SealedRequestRejectedException extends SealedCreateException {
     private static final long serialVersionUID = 1L;

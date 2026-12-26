@@ -95,7 +95,8 @@ class SigstoreLibraryTest {
         List<Case> cases = Vectors.cases(SealingDocument.FILE, "cases");
         assertThat(cases).hasSize(54);
         Sigstore.Root root = root(SealingDocument.trustedRoot());
-        return cases.stream().map(entry -> DynamicTest.dynamicTest(entry.id(), () -> SealingDocument.run(entry, root)));
+        return cases.stream().map(entry -> DynamicTest.dynamicTest(entry.id(),
+                () -> SealingDocument.run(entry, root, Files.createTempDirectory(folder, "job"))));
     }
 
     @Test
