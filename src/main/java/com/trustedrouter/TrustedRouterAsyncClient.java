@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.trustedrouter.attestation.AttestationPolicy;
 import com.trustedrouter.attestation.GatewayAttestation;
+import com.trustedrouter.batches.AsyncBatches;
 import com.trustedrouter.models.ActivityResponse;
 import com.trustedrouter.models.AuthSessionResponse;
 import com.trustedrouter.models.BroadcastDestination;
@@ -39,6 +40,7 @@ import com.trustedrouter.streaming.TextStream;
 import com.trustedrouter.internal.Transport;
 import java.io.InputStream;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
@@ -520,7 +522,14 @@ public final class TrustedRouterAsyncClient {
         client.close();
     }
 
-    private <T> CompletableFuture<T> submit(CheckedSupplier<T> supplier) {
+    /**
+     * The calls for batches of requests: end-to-end encrypted ones, Pool orders and plain ones.
+     *
+     * @return the calls, which use the client's API key, connections and executor
+     */
+    public AsyncBatches batches() { return new AsyncBatches(client.batches(), this::submit); }
+
+    private <T> CompletableFuture<T> submit(Callable<T> supplier) {
         Transport.CancellationToken token = new Transport.CancellationToken();
         CancellableFuture<T> future = new CancellableFuture<T>(token);
         executor.execute(() -> {
@@ -530,8 +539,9 @@ public final class TrustedRouterAsyncClient {
             future.setRunner(Thread.currentThread());
             Transport.bindCancellation(token);
             try {
-                future.complete(supplier.get());
-            } catch (Exception error) {
+                future.complete(supplier.call());
+            } catch (Exception | Error error) {
+                // Whoever waits for the future would wait for ever if an Error did not end it.
                 future.completeExceptionally(new CompletionException(error));
             } finally {
                 // Transport returns as soon as response headers arrive, but
@@ -548,28 +558,36 @@ public final class TrustedRouterAsyncClient {
 
     private static final class CancellableFuture<T> extends CompletableFuture<T> {
         private final Transport.CancellationToken token;
-        private volatile Thread runner;
+        private Thread runner;
+        private boolean interrupted;
 
         private CancellableFuture(Transport.CancellationToken token) {
             this.token = token;
         }
 
-        void setRunner(Thread value) { runner = value; }
-        void clearRunner() { runner = null; }
+        synchronized void setRunner(Thread value) { runner = value; }
+
+        /** The runner itself calls it. An interrupt was for this call alone, and the thread goes on without it. */
+        synchronized void clearRunner() {
+            runner = null;
+            if (interrupted) { Thread.interrupted(); }
+        }
+
+        private synchronized void interruptRunner() {
+            if (runner != null) {
+                interrupted = true;
+                runner.interrupt();
+            }
+        }
 
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
             boolean cancelled = super.cancel(mayInterruptIfRunning);
             if (cancelled) {
                 token.cancel();
-                Thread active = runner;
-                if (mayInterruptIfRunning && active != null) {
-                    active.interrupt();
-                }
+                if (mayInterruptIfRunning) { interruptRunner(); }
             }
             return cancelled;
         }
     }
-
-    private interface CheckedSupplier<T> { T get() throws Exception; }
 }

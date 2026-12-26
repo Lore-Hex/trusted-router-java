@@ -21,10 +21,10 @@
     "site": [
       "src/main/java/com/trustedrouter/TrustedRouterAsyncClient.java",
       "BroadCatch",
-      "} catch (Exception error) {"
+      "} catch (Exception | Error error) {"
     ],
     "count": 1,
-    "reason": "The future completes exceptionally with the original failure."
+    "reason": "The future completes exceptionally with the original failure, an Error included."
   },
   {
     "site": [

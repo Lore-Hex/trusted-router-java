@@ -2,8 +2,6 @@ package com.trustedrouter.internal.batches;
 
 import static com.trustedrouter.internal.batches.Refusals.refused;
 import static com.trustedrouter.internal.batches.Refusals.uncertain;
-import static com.trustedrouter.internal.batches.StandInGateway.CREATE;
-import static com.trustedrouter.internal.batches.StandInGateway.KEY;
 import static com.trustedrouter.internal.batches.StandInGateway.always;
 import static com.trustedrouter.internal.batches.StandInGateway.refuse;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,11 +21,6 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
-import okhttp3.mockwebserver.Dispatcher;
-import okhttp3.mockwebserver.MockResponse;
-import okhttp3.mockwebserver.MockWebServer;
-import okhttp3.mockwebserver.RecordedRequest;
-import okio.Buffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -168,35 +161,11 @@ class EndedProcessTest {
 
     // --- in a process of its own -----------------------------------------------------------------------------------------
 
-    /** The stand-in gateway for another process. When a create arrives, {@code onCreate} runs before its answer. */
-    private MockWebServer served() throws IOException {
-        MockWebServer server = new MockWebServer();
-        server.setDispatcher(new Dispatcher() {
-            @Override
-            public MockResponse dispatch(RecordedRequest request) {
-                String line = request.getMethod() + " " + request.getPath();
-                try {
-                    if (line.equals("GET " + EndingProgram.KEYS)) {
-                        return new MockResponse().setBody(new Buffer().write(Holder.json(gateway.epoch.keySet())));
-                    }
-                    Reply reply = line.equals(KEY) ? gateway.sealingKey()
-                            : line.equals(CREATE) ? gateway.create(request.getBody().readByteArray())
-                            : gateway.read(world.held().view);
-                    return new MockResponse().setResponseCode(reply.status()).setBody(new Buffer().write(reply.body()));
-                } catch (IOException impossible) {
-                    throw new AssertionError(impossible);
-                }
-            }
-        });
-        server.start();
-        return server;
-    }
-
     /** Starts the program, with everything that it says in a file that a failure shows. */
-    private Process started(MockWebServer server, String part, String last) throws IOException {
+    private Process started(StandInServer server, String part, String last) throws IOException {
         ProcessBuilder program = new ProcessBuilder(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xshare:auto",
-                EndingProgram.class.getName(), server.url("/v1").toString(), world.folder.toString(), part, last);
+                EndingProgram.class.getName(), server.url(), world.folder.toString(), part, last);
         // Too long for a command line on Windows.
         program.environment().put("CLASSPATH", System.getProperty("java.class.path"));
         File said = folder.resolve("said.txt").toFile();
@@ -214,7 +183,7 @@ class EndedProcessTest {
         for (String last : List.of("named " + BODY, "named " + JOB, "before the create", "with the create's answer",
                 "after the move to " + JOB)) {
             anotherWorld(last.replace(' ', '-'));
-            try (MockWebServer server = served()) {
+            try (StandInServer server = new StandInServer(world)) {
                 endedBy(started(server, "create", last), true);
             }
             assertThat(gateway.bodies).as(last).hasSize(last.startsWith("named") || last.startsWith("before") ? 0 : 1);
@@ -231,7 +200,7 @@ class EndedProcessTest {
             running[0].destroyForcibly().waitFor();
             return Reply.answer(500, null, new byte[0]);
         });
-        try (MockWebServer server = served()) {
+        try (StandInServer server = new StandInServer(world)) {
             running[0] = started(server, "create", "never");
             endedBy(running[0], false);
         }
@@ -244,7 +213,7 @@ class EndedProcessTest {
     void theAnswersCanBeReadAgainAfterAProcessThatEndedAtTheFirst() throws Exception {
         world.create();
         world.held().ended = true;
-        try (MockWebServer server = served()) {
+        try (StandInServer server = new StandInServer(world)) {
             endedBy(started(server, "results", "never"), true);
         }
         assertThat(VectorJobs.all(world.batches().open(world.file()).results())).hasSize(3);

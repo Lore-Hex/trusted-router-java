@@ -12,7 +12,6 @@ import java.nio.file.Path;
 /** A program that makes a batch, or reads its answers, in a process that ends at one of its steps. */
 final class EndingProgram {
     static final int ENDED = 7;
-    static final String KEYS = "/unit/keys";
 
     private EndingProgram() {}
 
@@ -21,7 +20,7 @@ final class EndingProgram {
         URI base = URI.create(given[0]);
         World world = new World(Path.of(given[1]));
         world.keySet = () -> {
-            try (InputStream answer = base.resolve(KEYS).toURL().openStream()) {
+            try (InputStream answer = base.resolve(StandInServer.KEYS.substring("GET ".length())).toURL().openStream()) {
                 return answer.readAllBytes();
             } catch (IOException missing) {
                 throw new UncheckedIOException(missing);

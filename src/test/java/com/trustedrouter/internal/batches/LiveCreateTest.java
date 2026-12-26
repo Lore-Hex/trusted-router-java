@@ -20,15 +20,11 @@ import com.trustedrouter.internal.Transport;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
-import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
-import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
 import okhttp3.mockwebserver.SocketPolicy;
 import okio.Buffer;
@@ -45,60 +41,23 @@ import org.junit.jupiter.api.io.TempDir;
 class LiveCreateTest {
     @TempDir
     Path folder;
-    private final MockWebServer server = new MockWebServer();
-    private final List<RecordedRequest> requests = new ArrayList<>();
     private World world;
     private StandInGateway gateway;
-    /** Answers instead of the gateway where it is set. */
-    private Function<RecordedRequest, MockResponse> instead = request -> null;
+    private StandInServer server;
 
     @BeforeEach
     void start() throws IOException {
         world = new World(folder);
         gateway = world.gateway;
-        server.setDispatcher(new Dispatcher() {
-            @Override
-            public MockResponse dispatch(RecordedRequest request) {
-                synchronized (requests) { requests.add(request); }
-                MockResponse other = instead.apply(request);
-                try {
-                    return other != null ? other : response(answer(request));
-                } catch (IOException impossible) {
-                    throw new AssertionError(impossible);
-                }
-            }
-        });
-        server.start();
+        server = new StandInServer(world);
     }
 
     @AfterEach
-    void stop() throws IOException { server.shutdown(); }
-
-    private static String line(RecordedRequest request) { return request.getMethod() + " " + request.getPath(); }
-
-    private Reply answer(RecordedRequest request) throws IOException {
-        String line = line(request);
-        if (line.equals(KEY)) { return gateway.sealingKey(); }
-        if (line.equals(CREATE)) { return gateway.create(request.getBody().clone().readByteArray()); }
-        for (StandInGateway.Job job : gateway.jobs.values()) {
-            // The gateway keeps no header of its own to go by: a read brings both.
-            if (line.equals("GET /api/beta/batches/" + job.view.batchId)
-                    && request.getHeaders().values("TR-Sealed-Header").equals(List.of(Bytes.base64(job.view.header)))
-                    && request.getHeaders().values("TR-Sealed-Enc").equals(List.of(Bytes.base64(job.view.enc)))) {
-                return gateway.read(job.view);
-            }
-        }
-        return StandInGateway.refuse(404, "not_found");
-    }
-
-    private static MockResponse response(Reply reply) {
-        if (!reply.isAnswer()) { return new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST); }
-        return new MockResponse().setResponseCode(reply.status()).setBody(new Buffer().write(reply.body()));
-    }
+    void stop() throws IOException { server.close(); }
 
     private Transport transport() {
         return new Transport(TrustedRouterOptions.builder().apiKey("unit-caller").workspaceId("unit-workspace")
-                .header("X-Unit", "1").baseUrl(server.url("/v1").toString()).build());
+                .header("X-Unit", "1").baseUrl(server.url()).build());
     }
 
     private Batches batches() {
@@ -106,16 +65,12 @@ class LiveCreateTest {
                 world.checker));
     }
 
-    private List<String> lines() {
-        synchronized (requests) { return requests.stream().map(LiveCreateTest::line).toList(); }
-    }
-
     @Test
     void aBatchGoesItsWholeWay() throws Exception {
         BatchPool terms = BatchPool.builder().maxPrice("85%").finishWithin("4h").onDeadline("cancel").build();
         List<NewSealedBatch.Builder> batches = List.of(world.orders(), world.orders().model("professional").pool(terms));
         for (int number = 0; number < batches.size(); number++) {
-            synchronized (requests) { requests.clear(); }
+            int before = server.requests().size();
             gateway.jobs.clear();
             SealedBatchJob job = batches().create(batches.get(number).jobFile(world.file(number + ".json")).build());
             assertThat(job.getState()).isEqualTo(SealedBatchState.ACCEPTED);
@@ -128,13 +83,14 @@ class LiveCreateTest {
                     .containsExactlyElementsOf(World.ORDERS.stream().map(Vectors::parse)
                             .map(order -> "{\"echo\":" + order.get("body") + "}").toList());
             String read = "GET /api/beta/batches/" + job.getId();
-            assertThat(lines()).containsExactly(KEY, CREATE, read, read, read);
-            whatEachCarries();
+            List<RecordedRequest> requests = server.requests().subList(before, server.requests().size());
+            assertThat(requests.stream().map(StandInServer::line)).containsExactly(KEY, CREATE, read, read, read);
+            whatEachCarries(requests);
         }
     }
 
     /** The key's request is anyone's. The others are the caller's own, and a read alone names the batch by its header. */
-    private void whatEachCarries() {
+    private static void whatEachCarries(List<RecordedRequest> requests) {
         RecordedRequest key = requests.get(0);
         for (String name : List.of("Authorization", "X-Unit", "X-TrustedRouter-Workspace")) {
             assertThat(key.getHeader(name)).as(name).isNull();
@@ -144,7 +100,7 @@ class LiveCreateTest {
             assertThat(request.getHeader("X-Unit")).isEqualTo("1");
             assertThat(request.getHeader("X-TrustedRouter-Workspace")).isEqualTo("unit-workspace");
             assertThat(request.getHeader("Idempotency-Key")).isNull();
-            assertThat(request.getHeader("TR-Sealed-Header") == null).isEqualTo(line(request).equals(CREATE));
+            assertThat(request.getHeader("TR-Sealed-Header") == null).isEqualTo(StandInServer.line(request).equals(CREATE));
         }
         assertThat(requests.get(1).getHeaders().values("Content-Type")).containsExactly("application/json");
     }
@@ -160,7 +116,7 @@ class LiveCreateTest {
         }
         SealedBatchJob job = batches().create(world.orders().build());
         assertThat(job.getState()).isEqualTo(SealedBatchState.ACCEPTED);
-        assertThat(lines()).containsExactly(KEY, CREATE, CREATE, CREATE);
+        assertThat(server.lines()).containsExactly(KEY, CREATE, CREATE, CREATE);
         assertThat(world.time.pauses).containsExactly(1000L, 2000L);
         assertThat(gateway.bodies).hasSize(3).allSatisfy(sent -> assertThat(sent).isEqualTo(world.sent(0)));
         assertThat(gateway.jobs).hasSize(1);
@@ -187,12 +143,12 @@ class LiveCreateTest {
                         .setBody(gzip(answer)), "invalid_envelope"),
                 new Row("over 1 MiB", new MockResponse().setBody(" ".repeat(EpochDocument.MAX_BYTES + 1)), "invalid_envelope"),
                 new Row("a connection that is cut off", cut, "sealing_key_unavailable"))) {
-            instead = request -> line(request).equals(KEY) ? row.answer.clone() : null;
+            server.instead = request -> StandInServer.line(request).equals(KEY) ? row.answer.clone() : null;
             SealingKeyException refusal = (SealingKeyException) refused(row.reason, "", row.name,
                     () -> batches().create(world.orders().build()));
             assertThat(refusal.getStep()).as(row.name).isEqualTo(1);
         }
-        assertThat(lines()).containsOnly(KEY).hasSize(5);
+        assertThat(server.lines()).containsOnly(KEY).hasSize(5);
         assertThat(world.names()).isEmpty();
         assertThat(gateway.asked).isEmpty();
     }
@@ -200,8 +156,8 @@ class LiveCreateTest {
     @Test
     void anInterruptEndsTheWaitForAnAnswerAndTheJobStays() throws Exception {
         CountDownLatch arrived = new CountDownLatch(1);
-        instead = request -> {
-            if (!line(request).equals(CREATE)) { return null; }
+        server.instead = request -> {
+            if (!StandInServer.line(request).equals(CREATE)) { return null; }
             arrived.countDown();
             return new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE);
         };
@@ -215,9 +171,9 @@ class LiveCreateTest {
         assertThat(caller.isAlive()).isFalse();
         assertThat(thrown.get()).isInstanceOf(InternalException.class).hasMessage("TrustedRouter request cancelled");
         assertThat(world.names()).containsExactly("orders.sealed.body", "orders.sealed.json");
-        instead = request -> null;
+        server.instead = request -> null;
         assertThat(batches().create(world.file()).getState()).isEqualTo(SealedBatchState.ACCEPTED);
-        assertThat(lines()).containsExactly(KEY, CREATE, CREATE);
+        assertThat(server.lines()).containsExactly(KEY, CREATE, CREATE);
         assertThat(gateway.jobs).hasSize(1);
     }
 
@@ -228,7 +184,7 @@ class LiveCreateTest {
         assertThat(runtime.creator.checker).isSameAs(ProductionChecker.OF_THIS_PROCESS)
                 .isSameAs(new BatchRuntime(transport()).creator.checker);
         refusedAt(4, "sigstore_missing", "a client of its own", () -> new Batches(runtime).create(world.orders().build()));
-        assertThat(lines()).isEmpty();
+        assertThat(server.lines()).isEmpty();
         assertThat(world.names()).isEmpty();
     }
 }
