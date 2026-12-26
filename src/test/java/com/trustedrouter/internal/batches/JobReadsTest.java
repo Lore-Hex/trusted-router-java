@@ -336,6 +336,34 @@ class JobReadsTest {
                 () -> given.job().results(Duration.ZERO)).getStatusCode()).isZero();
     }
 
+    /** The clock of a call's time begins anywhere, below zero too. */
+    @ParameterizedTest
+    @ValueSource(doubles = {61, 1e300, Double.POSITIVE_INFINITY})
+    void aHintBeyondTheCallsTimeEndsItWithoutAPause(double hint) throws Exception {
+        World.Given given = world.accepted();
+        for (long begin : new long[] {-5_000_000, 0, 5_000_000}) {
+            world.time.now = begin;
+            gateway.asked.clear();
+            gateway.readAnswers.add(always(reply(503, error("unit"), hint)));
+            readError("unavailable", Outcome.UNAVAILABLE, "503 with a code", () -> given.job().refresh());
+            gateway.readAnswers.add(always(reply(200, running(given.batch()), hint)));
+            readError("timeout", Outcome.TIMEOUT, "had not ended", () -> given.job().await(Duration.ofSeconds(60)));
+            assertThat(world.time.pauses).isEmpty();
+            assertThat(gateway.asked).hasSize(2);
+        }
+    }
+
+    @Test
+    void aHintIsAFloorUnderTheClientsOwnPauseAndADayAtMost() {
+        assertThat(CallTime.pause(null, 1000)).isEqualTo(1000);
+        for (double less : new double[] {0, 0.5, -7, -1e300, Double.NaN}) {
+            assertThat(CallTime.pause(less, 1000)).as("%s", less).isEqualTo(1000);
+        }
+        assertThat(CallTime.pause(1.0001, 1000)).isEqualTo(1001);
+        assertThat(CallTime.pause(86_400.0, 1000)).isEqualTo(86_400_000);
+        assertThat(CallTime.pause(86_401.0, 1000)).isEqualTo(86_400_000);
+    }
+
     @Test
     void aPauseThatEndsLateLeavesNoTimeForAnotherRead() throws Exception {
         World.Given given = world.accepted();

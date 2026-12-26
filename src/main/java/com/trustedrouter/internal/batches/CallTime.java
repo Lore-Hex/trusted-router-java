@@ -6,6 +6,8 @@ import java.time.Duration;
 /** The time within which a call may begin another request. */
 final class CallTime {
     private static final Duration LONGEST = Duration.ofMillis(Long.MAX_VALUE);
+    /** A day. The machine's clock can begin below zero, and no sum of its readings and a hint may leave a long. */
+    private static final double LONGEST_HINT_MILLIS = 86_400_000.0d;
 
     private final Machine machine;
     private final long end;
@@ -41,6 +43,7 @@ final class CallTime {
 
     /** The server's hint is a floor under the client's own pause. It never takes the pause away. */
     static long pause(Double retryAfterSeconds, long own) {
-        return retryAfterSeconds == null ? own : Math.max(own, (long) Math.ceil(retryAfterSeconds * 1000.0d));
+        if (retryAfterSeconds == null) { return own; }
+        return Math.max(own, (long) Math.min(Math.ceil(retryAfterSeconds * 1000.0d), LONGEST_HINT_MILLIS));
     }
 }
