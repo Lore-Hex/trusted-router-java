@@ -48,6 +48,12 @@ tasks.named<JavaCompile>("compileJava") {
     options.compilerArgs.addAll(listOf("-Xmaxerrs", "1000", "-Xmaxwarns", "1000"))
 }
 
+// Class files of the Sigstore library name annotations whose own classes it does not bring along, and
+// javac warns of that. So this one lint is off for the two tasks that see the library.
+tasks.withType<JavaCompile>().matching { it.name in setOf("compileJava", "compileSigstoreTestJava") }.configureEach {
+    options.compilerArgs.add("-Xlint:-classfile")
+}
+
 // Tests retain javac -Xlint:all -Werror; production is the Error Prone gate.
 tasks.named<JavaCompile>("compileTestJava") {
     options.errorprone.isEnabled.set(false)
