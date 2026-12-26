@@ -26,14 +26,14 @@ silently falls back to the control plane.
 
 ## Install
 
-**Publication status:** v0.4.2 is a
-[source release](https://github.com/Lore-Hex/trusted-router-java/releases/tag/v0.4.2).
+**Publication status:** v0.4.3 is a
+[source release](https://github.com/Lore-Hex/trusted-router-java/releases/tag/v0.4.3).
 It is not yet available from Maven Central. Publication is blocked on the repository's
 Maven Central credentials and signing key. Until those are configured, install the tagged
 source into your local Maven repository:
 
 ```sh
-git clone --branch v0.4.2 --depth 1 https://github.com/Lore-Hex/trusted-router-java.git
+git clone --branch v0.4.3 --depth 1 https://github.com/Lore-Hex/trusted-router-java.git
 cd trusted-router-java
 ./gradlew check publishToMavenLocal -PlocalPublication
 ```
@@ -45,7 +45,7 @@ Gradle:
 
 ```kotlin
 dependencies {
-    implementation("com.trustedrouter:trusted-router:0.4.2")
+    implementation("com.trustedrouter:trusted-router:0.4.3")
 }
 ```
 
@@ -55,7 +55,7 @@ Maven:
 <dependency>
   <groupId>com.trustedrouter</groupId>
   <artifactId>trusted-router</artifactId>
-  <version>0.4.2</version>
+  <version>0.4.3</version>
 </dependency>
 ```
 
@@ -327,6 +327,11 @@ ChatRequest.builder().fusion(synthParameters);
 TrustedRouter.orchestrationTool("trustedrouter:selector", selectorParameters);
 TrustedRouter.orchestrationTool("trustedrouter:mapreduce", mapReduceParameters);
 ```
+
+## Batches
+
+This SDK has no calls for batches. The Python, JavaScript and Go SDKs create and read encrypted
+batches: see [the batch guide](https://trustedrouter.com/docs/batch).
 
 ## Provider selection and privacy
 

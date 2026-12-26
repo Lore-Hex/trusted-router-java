@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.trustedrouter"
-version = providers.gradleProperty("VERSION_NAME").orElse("0.4.2").get()
+version = providers.gradleProperty("VERSION_NAME").orElse("0.4.3").get()
 description = "Java, Kotlin, and Android SDK for TrustedRouter"
 
 repositories {

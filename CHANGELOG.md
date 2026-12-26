@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- The README and `PARITY.md` say that this SDK has no calls for batches, and that the Python,
+  JavaScript and Go SDKs create and read encrypted ones. The code is the same as in 0.4.2.
+
 ## 0.4.2
 
 - Accept `trusted` as a minimum privacy level (`ProviderPreferences.PRIVACY_TRUSTED`). It asks for the
