@@ -23,10 +23,14 @@ TrustedRouter Python and JavaScript SDKs as of Java SDK 0.1.0.
 | Status and trust release | `status`, `trustRelease` | Yes | Yes | N/A |
 | Attestation | `attestation`, `verifyGatewayAttestation` | Yes | Yes | N/A |
 | Inference receipts | `ReceiptVerifier.verifyReceipt` | Yes | N/A | `ReceiptCapture` |
+| Encrypted batches | `batches`: `create`, `open`; the job's `refresh`, `await`, `results`, `verify` | Yes | Yes | N/A |
+| Sealed Pool orders | `batches().create` with a `BatchPool` | Yes | Yes | N/A |
+| Unsealed batches | `batches`: `createUnsealed`, `retrieveUnsealed` | Yes | Yes | N/A |
 | Raw extension surface | API and control request/raw request | Yes | Yes | Raw response |
 
-Batches are not part of this SDK. The Python, JavaScript and Go SDKs create and read encrypted
-batches.
+Encrypted batches are those of the JavaScript SDK: the same checks, job file, bytes on the wire and
+reasons of errors. As there, the X-Wing suite, partial results, deletion and a command-line program for
+batches are not part of them.
 
 ## Behavioral parity gates
 
@@ -43,12 +47,26 @@ batches.
   TLS leaf certificate.
 - Request builders preserve unknown JSON fields so new provider features do not require an SDK
   release.
+- A sealed batch is sent only when all six checks of the sealing key have passed and both its files are
+  on the disk. After that only its own engine sends it again, the same bytes: neither the retries and the
+  domain failover of the other calls nor OkHttp does.
+- Nothing that the gateway did not sign is given out as an answer of a sealed batch, and no error quotes
+  it.
+- The shared vectors of encrypted batches are copied byte for byte, and every case runs, except those
+  that need the X-Wing suite.
 
 ## Intentional runtime differences
 
 The async API uses a caller-configurable executor and returns `CompletableFuture`. It is an async
 facade over the same blocking OkHttp implementation, which keeps one audited transport. Cancelling
-the future does not promise cancellation of an in-flight network call.
+the future does not promise cancellation of an in-flight network call. For a sealed batch it does
+promise that nothing more is sent.
+
+A job's `await` is `wait` in the other SDKs, since `Object` has a method of that name. Interrupting the
+thread ends a call for a sealed batch as an aborted signal does in JavaScript. The API key of a client
+does not change, so the reason `api_key_changed` does not occur. The Sigstore library is an optional
+dependency, and it brings no finished trust root along, so the first check of a sealing key needs one
+successful update of that root.
 
 Java before JDK 25 has no standard TLS-exporter API. Certificate-bound attestation works on the
 supported Java 17 surface. Exporter-bound verification is available when the application supplies

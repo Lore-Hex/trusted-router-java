@@ -9,7 +9,31 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Iterator;
 
-/** Batches of requests. */
+/**
+ * Batches of requests. {@code client.batches()} gives the calls. {@link #create(NewSealedBatch)} makes a <b>sealed</b>
+ * batch, which this library encrypts, request by request, on your machine.
+ *
+ * <p>Before it seals, the library checks the gateway's sealing key: when the key's attestation token was minted, an
+ * enclave held the key's private half, and it was running an image on the signed custody list. Each answer comes back
+ * signed by the key's epoch and sealed to a result key that stays with you. What each call checks is in its own
+ * comment.
+ *
+ * <p><b>The job file is the job.</b> {@code create} writes it, and the sealed body beside it, before it sends the
+ * batch. For a result key that the library made it holds the key's private seed in the clear: whoever has the file can
+ * read the answers, and without it nobody can. On Linux and macOS both files are readable by their owner only. Windows
+ * does not keep that mode, so keep them there in a folder that only you can read. Let one program at a time work on a
+ * job file: nothing locks it for the others.
+ *
+ * <p>Making a new sealed batch needs one more library in the application, {@code dev.sigstore:sigstore-java:2.4.0}, for
+ * the signature of the custody list. Everything else works without it.
+ *
+ * <p>Sealed batches cover the gateway's four batch endpoints, and sealed Pool orders all of them but {@code
+ * /v1/embeddings}. Save finished results before the time for reading ends: it is 28 days from the signed summary's
+ * {@link SealedBatchSummary#getEndedAt()}, or 25 for a Pool order.
+ *
+ * <p>An <b>unsealed</b> batch ({@link #createUnsealed(UnsealedBatch)}) is encrypted at rest with the cloud's key
+ * service, as the plain batch API has it. A batch says which it is in its {@code sealed} member.
+ */
 public final class Batches {
     /**
      * A result key whose private half is kept elsewhere, in a hardware key store say. The job file then
@@ -60,6 +84,9 @@ public final class Batches {
 
     /**
      * Makes a sealed batch.
+     *
+     * <p>A request goes to a confidential provider unless its body names another level in {@code
+     * provider.min_privacy}. A provider that is not confidential sees that request and its answer.
      *
      * <p>The library gets the sealing key and checks it, seals, writes the job file and the sealed body beside it
      * (its name with {@code .body}), sends the create, checks the signed receipt, marks the job file accepted and

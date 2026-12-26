@@ -12,6 +12,7 @@ The SDK provides:
 - OpenAI Responses API and typed Responses SSE events
 - Anthropic Messages and embeddings
 - Synth, Advisor, Selector, MapReduce, and Subagent orchestration tools
+- End-to-end encrypted batches, sealed Pool orders, and plain batches
 - Explicit ZDR, confidential/E2E, US, EU-alias, provider-order, price, latency, and throughput routing
 - Typed errors that distinguish router failures from provider failures
 - Billing, credits, activity, models, providers, and Broadcast destinations
@@ -328,10 +329,324 @@ TrustedRouter.orchestrationTool("trustedrouter:selector", selectorParameters);
 TrustedRouter.orchestrationTool("trustedrouter:mapreduce", mapReduceParameters);
 ```
 
-## Batches
+## Encrypted batches
 
-This SDK has no calls for batches. The Python, JavaScript and Go SDKs create and read encrypted
-batches: see [the batch guide](https://trustedrouter.com/docs/batch).
+`client.batches()` sends many requests as one job, for the gateway's four batch endpoints:
+`/v1/chat/completions`, `/v1/responses`, `/v1/messages` and `/v1/embeddings`. The first three also
+take [sealed Pool orders](#sealed-pool-orders). A batch is **sealed** unless you ask for an unsealed
+one. `client.async().batches()` has the same calls with futures. The types are in
+`com.trustedrouter.batches`.
+
+Sealed batches are end-to-end encrypted. The library encrypts each request on your machine. The
+gateway's attested enclave sends it, encrypted, to a confidential provider, and each answer comes
+back encrypted to a key that only you hold.
+
+While the gateway does not take sealed batches from your account, the first attempt of a new `create`
+ends with `SealedBatchesNotTakenException`. After an attempt that had no answer, and for a stored body
+that is sent again, the same answer settles nothing, and the exception is
+`SealedCreateUncertainException` (below).
+
+Every batch says how it is protected, in its `sealed` field:
+
+- `sealed: true`: each request is encrypted on your machine to the gateway's sealing key. The checks
+  below establish that when the key's attestation token was minted, an enclave running an image on the
+  signed custody list held the key's private half. Each answer comes back signed by the key's epoch
+  and encrypted to a result key: one that the library makes on your machine, or one that you pass in
+  as `resultKey` and keep elsewhere. Its public half goes to the gateway in the batch's header; its
+  private half is never sent.
+- `sealed: false`: an unsealed batch, encrypted at rest using the cloud key service. Its answers are
+  not sealed to you.
+- `provider_native: true`: an unsealed batch that was uploaded to a model provider as a file to get
+  the provider's batch price. Never set on a sealed batch.
+
+**Who holds the sealing key.** Its private half exists only inside attested gateway enclaves, and one
+enclave hands it only to another whose image is on the custody list. So nobody, the operator included,
+can read a sealed batch without first publishing a gateway release that does it. If every enclave that
+holds the key stops, the key is gone, and a batch that has not finished cannot be (the outcome
+`KEY_LOST`, below).
+
+**Each sealed request goes to a confidential provider.** It runs the model on verified hardware and
+keeps nothing. The [model list](https://trustedrouter.com/models?filter=confidential) shows which
+models have one. If none of them can run a request's model, that request's answer is an error, and
+nothing is charged for it. For now, Privatemode gets no sealed request, and NEAR AI gets none for
+GLM 5.3 Flash.
+
+To allow other providers, set `provider.min_privacy` in the request's body:
+`"provider": {"min_privacy": "zdr"}` allows any that keeps nothing, and `"open"` in its place allows
+any at all. A provider that is not confidential sees that request and its answer, and TrustedRouter
+may be able to see them through its account with that provider. An embeddings request may set no other
+provider preference, and a sealed Pool order takes none.
+
+**What stays visible.** The gateway's operator sees what prices and routes the requests, as with any
+other call: the API key that owns the batch, the endpoint, the number of requests and their sizes, the
+timing, and for each request its model and fallback models, its service tier, the names of the
+parameters that it uses, its kinds of input (text or images, say), its routing wishes, the provider
+that was chosen, and the estimated and counted tokens.
+
+Sealed batches use the cryptography of the Java platform. JDK 17 has all of it. On a platform that
+lacks a part, as an Android version without X25519 or Ed25519 does, every call for sealed batches ends
+with `SealedCryptoUnavailableException` before anything is read or sent. **Making a new one needs one
+more library**, which checks the Sigstore signature of the custody list. This SDK does not bring it
+along, so add it to your application's dependencies:
+
+```text
+dev.sigstore:sigstore-java:2.4.0
+```
+
+```java
+JsonObject body = JsonParser.parseString("""
+        {"messages": [{"role": "user", "content": "hi"}]}
+        """).getAsJsonObject();
+SealedBatchJob job = client.batches().create(NewSealedBatch.builder()
+        .endpoint("/v1/chat/completions")
+        .model("meta-llama/llama-3.3-70b-instruct")
+        .requests(List.of(BatchRequest.of("a", body)))
+        .jobFile(Path.of("orders-2026-12.sealed.json"))   // the job is kept here
+        .build());
+job.await(Duration.ofHours(26));                 // up to 25 hours for the job, and time to poll
+for (SealedBatchResult result : job.results()) { // verified and opened, in request order
+    System.out.println(result.getCustomId() + " " + result.getResponse() + " " + result.getError());
+}
+
+// Later, in another process:
+SealedBatchJob again = client.batches().open(Path.of("orders-2026-12.sealed.json"));
+```
+
+**The job file is the job.** `create` writes it, and the sealed body beside it
+(`orders-2026-12.sealed.body`), before it sends the batch. For a result key that the library made, it
+holds the key's private seed in the clear: whoever has the file can read the answers, and without it
+nobody can. Keep it where your secrets live; the library never prints the seed and never puts it in an
+exception. For a key that you pass in as `resultKey`, the job file keeps only its name and public
+half. On Linux and macOS both files are readable by you only (mode 0600). Windows does not keep that
+mode: there they take the access rules of their folder, so keep them in a folder only you can read.
+The Python, JavaScript and Go clients use the same file, so a job with an X25519 result key, as every
+job made here has, can be handed from one client to another.
+
+Let one program at a time work on a job file. Each change is made to what the file says at that
+moment, so an acceptance or a receipt that another program saved is kept, but nothing locks the file.
+Threads of one program take turns at it.
+
+Before it sends the batch, `create` syncs the folder of the files to its disk. If that fails, the call
+does not send the batch (`folder_not_synced`). The anonymous requests for the sealing key and its
+evidence can have gone out by then. Once the batch has been sent, a failed sync ends nothing: the
+answer is written to the job file as always, and a crash could at most bring back the earlier file,
+which says less and nothing that is wrong. Where the system has no such sync, as on Windows, `create`
+goes on.
+
+A file system without hard links can be left with an empty file at one of the two names, when a
+process ends while its `create` puts the files in place. Every call that is given an empty job file
+says so (`job_file_empty`), whether or not there is a body beside it. An empty body alone is noticed by
+a new `create` only: to every other call there is no job file (`job_file_missing`). What an empty file
+means only you can know. If a new batch was being made at that name when its process ended, and nothing
+else has touched the file, nothing of that batch was sent, and both names can go. If the file may ever
+have held a job (a copy that broke off, a disk that was full, a name used before), keep both files and
+look for a copy first.
+
+What each call checks before it returns anything:
+
+- `create` returns the job once something that the key's epoch signed for the batch verifies (its
+  receipt, as a rule); the job file then says `accepted`.
+- `refresh()` of a running job checks the receipt in the answer, and `isReceiptVerified()` says whether
+  it verified. `getStatus()` and `getRequestCounts()` are as the gateway says them: they are not
+  signed, and nothing checks them. Once the job has ended, the signed final summary alone is checked,
+  and the status is the summary's. Use the summary's `getCount()`, `getCompleted()` and `getFailed()`
+  for verified counts.
+- `await(timeout)` refreshes until a final summary verifies, and gives that status. Like `refresh()` it
+  does not say whether the set of answers is complete.
+- `results()` gives nothing until the summary and the whole set of answers have passed their checks;
+  each answer is opened as it is given. A `for` loop throws an `UncheckedIOException` at an answer that
+  does not open; `read()` throws its cause.
+- `verify(bytes)` makes those checks, without the network, on the answer to a read that you saved as it
+  came.
+
+A create whose outcome is not known (no answer, one that cannot be read or does not verify, a `429`, a
+`5xx`) is sent again, the same bytes, while another attempt fits in its `timeout`: 300 seconds for a
+create and 60 for a read unless you say otherwise. The first attempt is always made, and one under way
+is not cut short. The library never seals the same requests a second time by itself. If the outcome
+stays unknown, `SealedCreateUncertainException` says that **the batch may exist**, and both files stay.
+Interrupting the thread, or cancelling the future, ends a call at once, whatever it waits for, and the
+library sends nothing more for it: the exception is an `InternalException` with the status 499. (An
+update of the Sigstore root that is under way goes on, since all calls share it.) A create that had
+gone out by then may exist too, and its files stay. Then
+
+- `create(jobFile)` alone sends the stored body again,
+- `refresh()` of the opened job looks for the batch, or
+- a new batch with `replaces(oldJobFile)` seals the requests again, knowing that a second batch may
+  then run and be charged beside the first.
+
+Every attempt of a create goes with the client's API key, which the batch belongs to. The library
+sends each request once and decides for itself about the next one. If your `OkHttpClient` has
+interceptors, let them do the same: the library cannot see what an interceptor sends again.
+
+What goes wrong has an exception of a family of its own, `SealedBatchException`, whose `getReason()` is
+stable: `SealingKeyException` (nothing was sealed), `SealedCreateException` and its kinds,
+`SealedBatchReadException` and `SealedCheckException`. An answer of the gateway that nothing signs is
+named by its code and never quoted. A request that is not valid is named by the signed detail that the
+gateway sealed to you (`SealedRequestRejectedException`): its message can be about your request, so
+treat it as private.
+
+**Save finished results before the deadline.** A finished batch is served for 28 days from
+`getEndedAt()` in the signed summary, and a Pool order for 25. After that a read ends with
+`SealedBatchReadException` whose outcome is `EXPIRED`, and once storage has removed the batch,
+`NOT_FOUND`. If it is `KEY_LOST`, keep the job file private and contact support with the batch ID to
+ask for a refund.
+
+Before it seals, a new `create` checks the sealing key, in six steps:
+
+1. The answer to `GET /sealing-key`. The library asks for it uncompressed, takes at most 1 MiB, and
+   refuses an answer that comes compressed all the same.
+2. Its attestation token: Google's signature, the issuer, the audience, its times, and the claims of a
+   production Confidential Space.
+3. The token's binding of the exact bytes of the key document.
+4. A custody list from `trust.trustedrouter.com` or its mirror `trust.quill.lorehex.co`. At least one
+   host's list must verify against that same host's Sigstore bundle, and the newest one that does and
+   is within its times is used. After a newer list an older one is refused. That history belongs to the
+   process, or to the class loader that loaded this library: a new process starts with its own.
+5. The image that the token names is on that list.
+6. The epoch's seal window, with a minute to spare.
+
+Right before the encapsulation the clock is read again and every rule that time can change is applied
+once more, and again right after it. If that decision fails, the key is fetched and checked once more,
+except when two lists of one time differ: another look may show only one of them. Unless every check
+passes, `create` throws `SealingKeyException` with its `getStep()` and `getReason()`: it seals nothing,
+leaves no file behind and sends no batch. Without the Sigstore library it refuses at step 4
+(`sigstore_missing`), before anything is fetched. At step 6 `no_preferred_epoch` means that the gateway
+offers no key to seal to just now, so try again later. Google's key set and the lists are fetched on
+connections of their own, which use no proxy and trust only the certificate authorities that came with
+the Java runtime (its `lib/security/cacerts`), whatever the process or your `OkHttpClient` is set to.
+The Sigstore library updates the Sigstore root from `tuf-repo-cdn.sigstore.dev`, at the first check and
+then at the first one after 12 hours, or after 10 minutes when an update failed. It brings no finished
+root along, so until one update has succeeded the check refuses (`sigstore_root_unavailable`).
+
+Encrypted batches have these limits in this client:
+
+- **X25519 only.** The answers and requests have no protection against a later quantum computer. The
+  Python and Go clients can also use the X-Wing suite. A job file of theirs that holds the private seed
+  of an X-Wing result key cannot be opened here at all, not even for the job's state
+  (`SealedCryptoUnavailableException`): read such a job with the client that made it. Where that key is
+  kept elsewhere, the job can be followed and verified here, but its answers cannot be opened.
+- **No orchestration models**, such as Synth or an advisor (`sealed_model_unavailable`). A request
+  whose body asks for one, or for web search, fails and is not charged. In a Pool order, `create`
+  refuses the batch.
+- **Complete results only**, and no deletion by the owner. A read brings the whole set of answers,
+  which is held in memory while it is checked. One that is larger than a quarter of the heap that the
+  process may use ends with the reason `too_large`: give it more with `-Xmx`.
+- **50,000 requests and 10 MiB** in one batch at most. The 10 MiB are the sealed body's, which is about
+  7.5 MiB of requests.
+- There is no command-line program for batches.
+
+Unsealed batches use the plain batch API, and need none of this:
+
+```java
+JsonObject body = JsonParser.parseString("""
+        {"messages": [{"role": "user", "content": "hi"}]}
+        """).getAsJsonObject();
+JsonObject batch = client.batches().createUnsealed(UnsealedBatch.builder()
+        .endpoint("/v1/chat/completions")
+        .model("meta-llama/llama-3.3-70b-instruct")
+        .requests(List.of(BatchRequest.of("a", body)))
+        .build());
+System.out.println(client.batches().retrieveUnsealed(batch.get("id").getAsString()));
+```
+
+An unsealed create is sent once. When it ends without an answer, the batch may have been made all the
+same.
+
+### Sealed Pool orders
+
+With a `pool`, a sealed batch is an end-to-end encrypted order in TrustedRouter's Pool: it waits for
+capacity at your price, and runs on confidential providers only. The
+[Pool page](https://trustedrouter.com/docs/pool#sealed-pool) has all the terms, and says what a Pool
+batch may contain. For a request that it may not contain, `create` refuses the whole batch. If the
+signed detail can be opened, that is a `SealedRequestRejectedException` with the request's
+`getIndex()`. A result key that you keep elsewhere has to be passed again for that when a stored body is
+sent (`StoredSealedBatch`).
+
+```java
+JsonObject body = JsonParser.parseString("""
+        {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 512}
+        """).getAsJsonObject();
+SealedBatchJob job = client.batches().create(NewSealedBatch.builder()
+        .endpoint("/v1/chat/completions")  // or /v1/responses, or /v1/messages
+        .model("professional")             // the grade: advanced, professional or efficient
+        .pool(BatchPool.builder().maxPrice("85%").finishWithin("4h").onDeadline("cancel").build())
+        .requests(List.of(BatchRequest.of("a", body)))
+        .jobFile(Path.of("summary.sealed.json"))
+        .build());
+// The order runs for at most 4 + 25 hours.
+SealedBatchStatus ended = job.await(Duration.ofHours(30));
+System.out.println(ended.getStatus() + " " + ended.getSummary().getUsage().getCostMicrodollars());
+for (SealedBatchResult result : job.results()) {  // each has a response or an error
+    System.out.println(result.getCustomId() + " " + result.getResponse() + " " + result.getError());
+}
+```
+
+For now the gateway takes these terms. The library sends them as you give them:
+
+- `max_price` (`maxPrice`) is a percentage from `"0.01%"` to `"10000%"`.
+- `finish_within` (`finishWithin`) is from 60 seconds to three days (`"90s"` or `"3d"`, say), and not
+  `"instant"`. It counts from when the order is placed, which can be up to an hour after the create.
+- `on_deadline` (`onDeadline`) has to be given, as `"cancel"`. Left out, it means `"spot"`, which a
+  sealed order cannot have. At the deadline the gateway asks for the order to be cancelled, and nothing
+  runs at the ordinary price. What was matched before the order closed can still run and be charged.
+- `min_privacy` (`minPrivacy`) is `"confidential"`, or left out.
+
+Terms without a valid form (no `max_price`, an unknown term or an empty value, say) end `create` with
+`SealedFormatException` before anything is sealed or sent; `createUnsealed` sends its terms as you give
+them, for the gateway to judge. A term that the gateway does not take ends `create` with
+`SealedCreateException`, whose `getParam()` names it (`pool.on_deadline`, say). The terms are part of
+what was sealed: to change one, create a new batch with a new job file.
+
+When the exception's reason is `sealed_pool_unavailable` and its param is `pool`, the gateway instance
+that answered takes no sealed Pool orders from your account now. If the job file already has an
+acceptance, `create` gives the job instead. If the library knows that the body may have been sent
+before, the exception is a `SealedCreateUncertainException`: the earlier sending may have been accepted,
+so `refresh()` the job first, once no other call is working on its job file. (When the reason is
+`bad_request`, `pool` is about the form of the block.)
+
+The results come at the end, all together. With an active API key, and unless the sealing key or an
+answer was lost or the time for reading is over, `await` gives the status whichever way the order ends,
+and `results()` has a signed answer for every request:
+
+- `completed`: every request has its answer, which can still be an error.
+- `expired`: when the job was ended, at least one request had no kept answer. Each of these gets the
+  error `batch_item_not_run`. A request that was never matched is not charged. In rare cases a request
+  ran and was charged, and its answer was lost: a charge can then be given back (below).
+- `failed`: the gateway recorded a refusal, and every request gets the code of that refusal:
+  `pool_insufficient_balance` if it was for too little credit, `key_window_limit_exceeded` if it was for
+  a daily, weekly or monthly limit of the key, `key_limit_exceeded` if it was for the key's total limit.
+  `create` checks none of these. The daily, weekly and monthly limits are checked before the total one,
+  so you get their code even if the hold (below) is above what is left of both. If the gateway first
+  records that the time to place the order is over (one hour from the create, or `finish_within` if
+  that is shorter), the job ends as `expired`. None of this costs anything.
+
+An order runs for at most `finish_within` and 25 hours, counted from the create. The summary normally
+comes right after the order's end, and later if the gateway was interrupted. When `await` runs out of
+time, call it again on the same job.
+
+To try again, seal only the requests that you still need, as a new batch with a new job file. What was
+charged already can be charged again.
+
+The worst case at your `max_price` is held from your credits when the order is placed. You are charged
+for the tokens that ran, at the price of the round that ran them, and the rest of the hold is released
+when the order is final. Disabling the API key does not cancel an order, but `refresh()`, `await` and
+`results()` can then fail.
+
+What stays visible to TrustedRouter is as for every sealed batch (above). Besides that, the exchange,
+which matches the orders, sees the grade, your `max_price` and `finish_within`, and for each request
+the length of its body in bytes and its output cap. It never sees the requests. For now, Privatemode
+gets none.
+
+Save the results early. Reading ends 25 days after `getEndedAt()`, and that time can lie before you
+could first read them.
+
+Within a year after the create, the workspace's owner can ask support to give a charge back as credit,
+which comes once the order is final. If a request that was charged has an error as its answer, send the
+batch ID and the index of every request whose answer is an error. Pool does not charge each request by
+itself, so the amount is agreed with you. If the results could not be read in the time for reading,
+because the sealing key was lost, an answer is gone for good, or the results came only when that time
+was over, the batch ID is enough, and the whole charge is given back. One read that broke off does not
+show that an answer is gone. Never send the job file, a key or any content.
 
 ## Provider selection and privacy
 

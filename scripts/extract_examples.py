@@ -12,7 +12,8 @@ OUT = ROOT / 'build/generated/examples'
 IMPORTS = '\n'.join('import ' + package + '.*;' for package in (
     'com.trustedrouter', 'com.trustedrouter.models', 'com.trustedrouter.requests',
     'com.trustedrouter.oauth', 'com.trustedrouter.streaming', 'com.trustedrouter.errors',
-    'com.trustedrouter.attestation', 'com.trustedrouter.receipts', 'com.google.gson', 'java.util'))
+    'com.trustedrouter.attestation', 'com.trustedrouter.receipts', 'com.trustedrouter.batches',
+    'com.google.gson', 'java.nio.file', 'java.time', 'java.util'))
 # Fragments refer to values supplied by the surrounding application. These are typed
 # real SDK values, not stub SDK classes. Local declarations shadow these fields.
 CONTEXT = '''
