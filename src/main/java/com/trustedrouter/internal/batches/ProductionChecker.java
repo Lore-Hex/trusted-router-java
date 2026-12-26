@@ -118,7 +118,13 @@ final class ProductionChecker implements RecipientChecker {
 
         Update(Sigstore sigstore) {
             thread = new OwnThread<>("trustedrouter-sigstore-root", () -> {
-                end(updated(sigstore));
+                Sigstore.Root root = null;
+                try {
+                    root = updated(sigstore);
+                } finally {
+                    // An Error ends the update too. The checks that wait for it get it, and none after them.
+                    end(root);
+                }
                 return null;
             });
         }
@@ -167,8 +173,9 @@ final class ProductionChecker implements RecipientChecker {
     /** The update that is under way, or a new one where that is due, or null. */
     private synchronized Update dueUpdate() throws SealingKeyException {
         if (updating == null && isDue()) {
-            updating = new Update(library.get());
-            updating.thread.start();
+            Update next = new Update(library.get());
+            next.thread.start();
+            updating = next; // its end waits for this lock
         }
         return updating;
     }

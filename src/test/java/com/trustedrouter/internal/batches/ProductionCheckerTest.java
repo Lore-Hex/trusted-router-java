@@ -233,6 +233,27 @@ class ProductionCheckerTest {
     }
 
     @Test
+    void anUpdateThatEndsWithAnErrorHasFailedLikeAnyOther() throws Exception {
+        Callable<Sigstore.Root> working = library.update;
+        Callable<Sigstore.Root> failing = () -> { throw new StackOverflowError("unit"); };
+        library.update = failing;
+        assertThat(catchThrowable(this::check)).isInstanceOf(StackOverflowError.class);
+        library.update = working;
+        assertThat(decided(checker, check())).isEqualTo("made");
+        assertThat(library.updates).isEqualTo(2);
+        // With a root in use the next one is due 10 minutes later, and the root serves until then.
+        time.unix += 43_200;
+        library.update = failing;
+        assertThat(catchThrowable(this::check)).isInstanceOf(StackOverflowError.class);
+        assertThat(decided(checker, check())).isEqualTo("made");
+        assertThat(library.updates).isEqualTo(3);
+        time.unix += 600;
+        library.update = working;
+        assertThat(decided(checker, check())).isEqualTo("made");
+        assertThat(library.updates).isEqualTo(4);
+    }
+
+    @Test
     void anUpdateIsCountedFromItsEnd() throws Exception {
         library.update = () -> {
             time.unix += 100;
