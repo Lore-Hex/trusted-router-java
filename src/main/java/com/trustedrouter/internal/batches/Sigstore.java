@@ -16,7 +16,8 @@ interface Sigstore {
     interface Root {
         /**
          * Verifies that a bundle signs these bytes: the certificate, with its entry in a certificate log, the
-         * signature, and the entry in the signature log, with its promise, its proof and its time. It throws,
+         * signature, and the entry in the signature log, with its promise, its proof and its time. The
+         * certificate's chain, and the time in which its authority was one, hold at the log's time. It throws,
          * whatever it likes, when one of them does not hold.
          *
          * @param bundle the bundle's JSON
@@ -25,7 +26,11 @@ interface Sigstore {
         Signed verify(String bundle, byte[] sha256) throws Exception;
     }
 
-    /** The production root as it is now, from Sigstore's own update chain. It throws when it cannot be had. */
+    /**
+     * The production root as it is now, from Sigstore's own update chain. It throws when it cannot be had. Each
+     * update starts at the root that comes with the library, in a new temporary folder that is removed afterwards,
+     * and never at a file that an earlier one left.
+     */
     Root updatedRoot() throws Exception;
 
     /** The library, or a refusal at step 4 where the application does not have it. */

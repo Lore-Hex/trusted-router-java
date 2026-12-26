@@ -1,2 +1,3 @@
-# The shared vectors are compared by the SHA-256 of each file, so no checkout changes their line ends.
+# The shared vectors and the signed release are compared by the SHA-256 of each file, so no checkout changes their line ends.
 src/test/resources/sealed-batches/** -text
+src/sigstoreTest/resources/signed-release/** -text

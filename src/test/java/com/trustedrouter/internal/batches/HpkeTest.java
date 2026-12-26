@@ -219,7 +219,8 @@ class HpkeTest {
             for (Path file : files.filter(path -> path.toString().endsWith(".java")
                     && !path.endsWith("package-info.java")).toList()) {
                 String name = root.relativize(file).toString().replaceAll("\\.java$", "").replaceAll("[/\\\\]", ".");
-                add(Class.forName(name), types);
+                // Only loaded: one class needs the optional Sigstore library for more than that.
+                add(Class.forName(name, false, HpkeTest.class.getClassLoader()), types);
             }
         }
         return types;

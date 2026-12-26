@@ -121,6 +121,7 @@ com/trustedrouter/internal/batches/SealBlock.java
 com/trustedrouter/internal/batches/SealingAnswer.java
 com/trustedrouter/internal/batches/SealingEvidence.java
 com/trustedrouter/internal/batches/Sigstore.java
+com/trustedrouter/internal/batches/SigstoreLibrary.java
 com/trustedrouter/internal/batches/SpelledNumber.java
 com/trustedrouter/internal/batches/StrictJson.java
 com/trustedrouter/internal/batches/Suite.java

@@ -69,7 +69,12 @@ final class Authority {
     private final byte[] caId = Arrays.copyOf(Bytes.sha256(spki(ca)), 20);
 
     Authority() {
-        root = certificate("Unit test", ca, BEGIN, END, serial(), List.of(
+        this(END);
+    }
+
+    /** One whose own certificate ends at this time. */
+    Authority(long end) {
+        root = certificate("Unit test", ca, BEGIN, end, serial(), List.of(
                 extension("2.5.29.19", true, sequence(der(1, new byte[] {-1}))),
                 extension("2.5.29.15", true, der(3, new byte[] {1, (byte) 0x86})),
                 extension("2.5.29.14", false, der(4, caId)))).whole();
@@ -209,6 +214,30 @@ final class Authority {
                 sized(signature));
         extensions.add(extension("1.3.6.1.4.1.11129.2.4.2", false, der(4, sized(sized(item)))));
         return certificate("", pair, at - 60, at + 60, serial, extensions);
+    }
+
+    // --- the trusted root -----------------------------------------------------------------------------------------------
+
+    /** What an update of the root gives where this authority and its two logs are the trusted ones. */
+    JsonObject trustedRoot() {
+        JsonObject trusted = Vectors.parse("{\"mediaType\":\"application/vnd.dev.sigstore.trustedroot+json;version=0.1\","
+                + "\"tlogs\":[],\"certificateAuthorities\":[{\"subject\":{\"organization\":\"Unit\",\"commonName\":\"Unit test\"},"
+                + "\"uri\":\"https://test.invalid\",\"certChain\":{\"certificates\":[{}]},"
+                + "\"validFor\":{\"start\":\"2000-01-01T00:00:00Z\"}}],\"ctlogs\":[],\"timestampAuthorities\":[]}");
+        trusted.getAsJsonArray("certificateAuthorities").get(0).getAsJsonObject().getAsJsonObject("certChain")
+                .getAsJsonArray("certificates").get(0).getAsJsonObject().addProperty("rawBytes", Bytes.base64(root));
+        trusted.getAsJsonArray("tlogs").add(log(signatureLog));
+        trusted.getAsJsonArray("ctlogs").add(log(certificateLog));
+        return trusted;
+    }
+
+    private static JsonObject log(KeyPair pair) {
+        JsonObject log = Vectors.parse("{\"baseUrl\":\"https://test.invalid\",\"hashAlgorithm\":\"SHA2_256\",\"logId\":{},"
+                + "\"publicKey\":{\"keyDetails\":\"PKIX_ECDSA_P256_SHA_256\","
+                + "\"validFor\":{\"start\":\"2000-01-01T00:00:00Z\"}}}");
+        log.getAsJsonObject("logId").addProperty("keyId", Bytes.base64(Bytes.sha256(spki(pair))));
+        log.getAsJsonObject("publicKey").addProperty("rawBytes", Bytes.base64(spki(pair)));
+        return log;
     }
 
     // --- bundles --------------------------------------------------------------------------------------------------------

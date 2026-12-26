@@ -228,6 +228,8 @@ com/trustedrouter/internal/batches/SealingEvidence.class
 com/trustedrouter/internal/batches/Sigstore$Root.class
 com/trustedrouter/internal/batches/Sigstore$Signed.class
 com/trustedrouter/internal/batches/Sigstore.class
+com/trustedrouter/internal/batches/SigstoreLibrary$Trusted.class
+com/trustedrouter/internal/batches/SigstoreLibrary.class
 com/trustedrouter/internal/batches/SpelledNumber.class
 com/trustedrouter/internal/batches/StrictJson$Document.class
 com/trustedrouter/internal/batches/StrictJson$NotJson.class

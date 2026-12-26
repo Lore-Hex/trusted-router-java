@@ -40,14 +40,14 @@ import org.junit.jupiter.api.Test;
  * stand-in here.
  */
 class CustodyHistoryTest {
-    private static final Consumer<JsonObject> AS_IT_IS = bundle -> { };
-    private static final Consumer<Options> USUAL = options -> { };
+    static final Consumer<JsonObject> AS_IT_IS = bundle -> { };
+    static final Consumer<Options> USUAL = options -> { };
 
     private final Authority authority = new Authority();
     private final Holder holder = new Holder();
     private final byte[] list = holder.list();
 
-    private static byte[] followedBySpace(byte[] raw) {
+    static byte[] followedBySpace(byte[] raw) {
         return Bytes.concat(raw, Vectors.utf8(" "));
     }
 
@@ -87,21 +87,21 @@ class CustodyHistoryTest {
         return listAt(seconds, AS_IT_IS);
     }
 
-    private static Consumer<JsonObject> digest(JsonElement value) {
+    static Consumer<JsonObject> digest(JsonElement value) {
         return bundle -> bundle.getAsJsonObject("messageSignature").getAsJsonObject("messageDigest").add("digest", value);
     }
 
-    private static Consumer<JsonObject> digestText(String text) {
+    static Consumer<JsonObject> digestText(String text) {
         return digest(new JsonPrimitive(text));
     }
 
-    private static Consumer<JsonObject> digestFor(byte[] raw) {
+    static Consumer<JsonObject> digestFor(byte[] raw) {
         return digestText(Bytes.base64(Bytes.sha256(raw)));
     }
 
-    private static final Consumer<JsonObject> NO_DIGEST =
+    static final Consumer<JsonObject> NO_DIGEST =
             bundle -> bundle.getAsJsonObject("messageSignature").remove("messageDigest");
-    private static final Consumer<JsonObject> NULL_DIGEST =
+    static final Consumer<JsonObject> NULL_DIGEST =
             bundle -> bundle.getAsJsonObject("messageSignature").add("messageDigest", JsonNull.INSTANCE);
 
     // --- the form of a bundle ----------------------------------------------------------------------------------------
