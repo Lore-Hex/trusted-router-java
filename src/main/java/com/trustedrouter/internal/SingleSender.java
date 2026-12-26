@@ -174,7 +174,7 @@ public final class SingleSender {
                 .readTimeout(SILENCE_SECONDS, TimeUnit.SECONDS)
                 .writeTimeout(SILENCE_SECONDS, TimeUnit.SECONDS)
                 .build();
-        this.root = baseUrl.endsWith("/v1") ? baseUrl.substring(0, baseUrl.length() - 3) : baseUrl;
+        this.root = CandidateUrls.hostRoot(baseUrl);
         this.apiKey = apiKey;
     }
 

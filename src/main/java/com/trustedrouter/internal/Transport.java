@@ -18,7 +18,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.Call;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import okhttp3.Request;
 import okhttp3.Response;
 
 /**
@@ -534,6 +536,44 @@ public final class Transport {
     }
 
     /**
+     * Executes a request to a batch route, which is at the API host's root. It goes to the configured base URL
+     * only and without telemetry, and its body goes as it is. A GET is retried as any other; a POST goes once,
+     * since the batch may have been made although no answer came.
+     *
+     * @param method the method
+     * @param path the path under the API host's root
+     * @param body the JSON of the body, or null
+     * @return the response
+     * @throws TrustedRouterException if no response came
+     */
+    public Response executeBatch(String method, String path, byte[] body) throws TrustedRouterException {
+        return executeUrls(
+                Collections.singletonList(CandidateUrls.joinUrl(CandidateUrls.hostRoot(baseUrl), path)),
+                method, CallOptions.NONE, false, false, null,
+                (url, telemetryHeader) -> requestFactory.batchRequest(
+                        HttpUrl.get(url), method, body, Collections.emptyMap()));
+    }
+
+    /** Builds the request of one attempt. */
+    private interface Attempts {
+        Request request(String url, String telemetryHeader);
+    }
+
+    private Response executeUrls(
+            List<String> urls,
+            String method,
+            JsonElement body,
+            CallOptions options,
+            boolean streaming,
+            boolean allowRegionalFailover,
+            boolean includeCredentials,
+            RequestRecorder recorder) throws TrustedRouterException {
+        return executeUrls(urls, method, options, streaming, allowRegionalFailover, recorder,
+                (url, telemetryHeader) -> requestFactory.buildRequest(
+                        url, method, body, options, includeCredentials, telemetryHeader));
+    }
+
+    /**
      * The single loop. Per iteration it extracts {@code AttemptFacts} from
      * the outcome (before closing any response), asks the L1 kernel for a
      * {@code RetryDecision}, and executes it. The candidate index advances
@@ -548,12 +588,11 @@ public final class Transport {
     private Response executeUrls(
             List<String> urls,
             String method,
-            JsonElement body,
             CallOptions options,
             boolean streaming,
             boolean allowRegionalFailover,
-            boolean includeCredentials,
-            RequestRecorder recorder) throws TrustedRouterException {
+            RequestRecorder recorder,
+            Attempts attempts) throws TrustedRouterException {
         int attempt = 0;
         int baseIndex = 0;
         boolean replayable = isReplayable(method, options);
@@ -574,9 +613,7 @@ public final class Transport {
             Call call = null;
             try {
                 call = requestFactory.requestClient(options, streaming)
-                        .newCall(requestFactory.buildRequest(
-                                url, method, body, options, includeCredentials,
-                                telemetryHeader));
+                        .newCall(attempts.request(url, telemetryHeader));
                 if (cancellation != null) {
                     cancellation.attach(call);
                 }

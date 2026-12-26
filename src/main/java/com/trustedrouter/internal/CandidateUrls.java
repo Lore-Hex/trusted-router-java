@@ -90,6 +90,16 @@ public final class CandidateUrls {
         return base + "/" + (path.startsWith("/") ? path.substring(1) : path);
     }
 
+    /**
+     * The API host's root, where the batch routes and the sealing key are: a base URL without its {@code /v1}.
+     *
+     * @param baseUrl the base url
+     * @return the root, without a slash at its end
+     */
+    static String hostRoot(String baseUrl) {
+        return baseUrl.endsWith("/v1") ? baseUrl.substring(0, baseUrl.length() - 3) : baseUrl;
+    }
+
     private static String withoutTrailingSlashes(String value) {
         String normalized = value == null ? "" : value.trim();
         while (normalized.endsWith("/")) {

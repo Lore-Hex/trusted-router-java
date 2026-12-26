@@ -57,10 +57,12 @@ final class Values {
         return Bytes.fromBase64(base64(value, what));
     }
 
+    static boolean isBatchId(String value) {
+        return value != null && BATCH_ID.matcher(value).matches();
+    }
+
     static String batchId(String value, String what) throws SealedFormatException {
-        if (value == null || !BATCH_ID.matcher(value).matches()) {
-            throw invalid(what + " is not a well-formed batch id");
-        }
+        if (!isBatchId(value)) { throw invalid(what + " is not a well-formed batch id"); }
         return value;
     }
 

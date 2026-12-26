@@ -1,5 +1,7 @@
 package com.trustedrouter.batches;
 
+import com.google.gson.JsonObject;
+import com.trustedrouter.errors.TrustedRouterException;
 import com.trustedrouter.internal.batches.BatchRuntime;
 import com.trustedrouter.internal.batches.NewBatch;
 import com.trustedrouter.internal.batches.RequestItem;
@@ -175,5 +177,34 @@ public final class Batches {
      */
     public SealedBatchJob open(Path jobFile, ExternalResultKey resultKey) throws IOException {
         return new SealedBatchJob(runtime.open(jobFile, resultKey));
+    }
+
+    /**
+     * Makes a batch that is not sealed: no job file and no seal. The gateway encrypts it at rest with the cloud's
+     * key service.
+     *
+     * <p>The create is sent once. When it ends without an answer the batch may have been made all the same.
+     *
+     * @param batch the batch
+     * @return the batch object, whose {@code id} {@link #retrieveUnsealed(String)} takes
+     * @throws IllegalArgumentException when JSON cannot say the batch, or it does not fit in one create (10 MiB).
+     *     Nothing was sent
+     * @throws TrustedRouterException when the gateway did not take it, or no answer came
+     */
+    public JsonObject createUnsealed(UnsealedBatch batch) throws TrustedRouterException {
+        return runtime.createUnsealed(batch.endpoint, batch.model, items(batch.requests),
+                batch.pool == null ? null : batch.pool.toJson());
+    }
+
+    /**
+     * Reads a batch that is not sealed by its id, with its results once it has ended.
+     *
+     * @param batchId the batch's id
+     * @return the batch object
+     * @throws IllegalArgumentException when that is no batch id. Nothing was sent
+     * @throws TrustedRouterException when the gateway did not give it, or no answer came
+     */
+    public JsonObject retrieveUnsealed(String batchId) throws TrustedRouterException {
+        return runtime.retrieveUnsealed(batchId);
     }
 }
