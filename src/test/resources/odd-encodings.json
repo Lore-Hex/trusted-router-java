@@ -1,0 +1,243 @@
+{
+ "about": "Ed25519 public keys and signatures, and X25519 public halves, in odd encodings. `expect` is what OpenSSL (Node.js 22) and Go's standard library both make of each. An X25519 result is that of the scalar with 32 bytes 0x01, or null where both refuse the exchange.",
+ "ed25519": [
+  {
+   "name": "ordinary",
+   "public": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6d88ec42f9e2c256b29fa9cd3e7a7e8cd09fe8aadeb400eaf2f09b28dd6696ab09",
+   "expect": true
+  },
+  {
+   "name": "s_plus_the_order",
+   "public": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6d75c03856fd25690a7646c5e158786be59fe8aadeb400eaf2f09b28dd6696ab19",
+   "expect": false
+  },
+  {
+   "name": "s_with_its_highest_bit",
+   "public": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6d88ec42f9e2c256b29fa9cd3e7a7e8cd09fe8aadeb400eaf2f09b28dd6696ab89",
+   "expect": false
+  },
+  {
+   "name": "r_is_the_neutral_element",
+   "public": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "01000000000000000000000000000000000000000000000000000000000000005ea43c7bb3b7ab1eb09cd74097fc7d03cb433f01fa2a713877368f51b3321d0c",
+   "expect": true
+  },
+  {
+   "name": "r_is_the_neutral_element_with_y_plus_p",
+   "public": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7ff49b3c45b9b49ca5d52d92299272e6411599611d81f03fae6d59b8fd24fe4901",
+   "expect": false
+  },
+  {
+   "name": "r_is_the_neutral_element_with_a_sign",
+   "public": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "0100000000000000000000000000000000000000000000000000000000000080696477aa2b59963f8cf79f86ac14f1223fbecd5366042564bb6de440af46ca07",
+   "expect": false
+  },
+  {
+   "name": "key_is_the_neutral_element",
+   "public": "0100000000000000000000000000000000000000000000000000000000000000",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6db0eff34a3793be95075f2a2a3577cb5edf2470bee2d98aff5db77de1f2fd1108",
+   "expect": true
+  },
+  {
+   "name": "key_is_the_neutral_element_with_y_plus_p",
+   "public": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6db0eff34a3793be95075f2a2a3577cb5edf2470bee2d98aff5db77de1f2fd1108",
+   "expect": true
+  },
+  {
+   "name": "key_is_the_neutral_element_with_a_sign",
+   "public": "0100000000000000000000000000000000000000000000000000000000000080",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6db0eff34a3793be95075f2a2a3577cb5edf2470bee2d98aff5db77de1f2fd1108",
+   "expect": true
+  },
+  {
+   "name": "key_of_order_two",
+   "public": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "2f67a78684e69d8f633ff929f2676f965da91c4801c875032d6602d07d7fabaab1eff34a3793be95075f2a2a3577cb5edf2470bee2d98aff5db77de1f2fd1108",
+   "expect": true
+  },
+  {
+   "name": "key_of_order_two_with_a_sign",
+   "public": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6db0eff34a3793be95075f2a2a3577cb5edf2470bee2d98aff5db77de1f2fd1108",
+   "expect": true
+  },
+  {
+   "name": "key_of_order_four_with_y_plus_p",
+   "public": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "2f67a78684e69d8f633ff929f2676f965da91c4801c875032d6602d07d7fabaab1eff34a3793be95075f2a2a3577cb5edf2470bee2d98aff5db77de1f2fd1108",
+   "expect": true
+  },
+  {
+   "name": "key_of_order_four",
+   "public": "0000000000000000000000000000000000000000000000000000000000000000",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "3976cead54ee7dc1ac256a8af048aac6ad65654a8d390244831ed8cd64797153b2eff34a3793be95075f2a2a3577cb5edf2470bee2d98aff5db77de1f2fd1108",
+   "expect": true
+  },
+  {
+   "name": "key_with_a_part_of_order_two_left_over",
+   "public": "ea5ef8400c31ef41e28f22e718b43f66981b29cf645af2a0e223799bedaace47",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6dc3cbbcbc68e312ad4191dde8233630a2799859a513d22aa8b4d204e8f384e308",
+   "expect": false
+  },
+  {
+   "name": "key_with_a_part_of_order_two_that_goes",
+   "public": "ea5ef8400c31ef41e28f22e718b43f66981b29cf645af2a0e223799bedaace47",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "2f67a78684e69d8f633ff929f2676f965da91c4801c875032d6602d07d7fabaa38bf5f1b371fb58795975f12c1c62e13d15e07c014a25b051561f048b132c10a",
+   "expect": true
+  },
+  {
+   "name": "key_not_on_the_curve",
+   "public": "0200000000000000000000000000000000000000000000000000000000000000",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6d88ec42f9e2c256b29fa9cd3e7a7e8cd09fe8aadeb400eaf2f09b28dd6696ab09",
+   "expect": false
+  },
+  {
+   "name": "r_not_on_the_curve",
+   "public": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "020000000000000000000000000000000000000000000000000000000000000088ec42f9e2c256b29fa9cd3e7a7e8cd09fe8aadeb400eaf2f09b28dd6696ab09",
+   "expect": false
+  },
+  {
+   "name": "key_of_ones",
+   "public": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "message": "6f646420656e636f64696e6773",
+   "signature": "81f552548d15714e045b95ade1fe44774b447ec89de9e1d5c0b5091601c98e6d88ec42f9e2c256b29fa9cd3e7a7e8cd09fe8aadeb400eaf2f09b28dd6696ab09",
+   "expect": false
+  }
+ ],
+ "x25519": [
+  {
+   "name": "zero",
+   "public": "0000000000000000000000000000000000000000000000000000000000000000",
+   "expect": null
+  },
+  {
+   "name": "one",
+   "public": "0100000000000000000000000000000000000000000000000000000000000000",
+   "expect": null
+  },
+  {
+   "name": "order_8_a",
+   "public": "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+   "expect": null
+  },
+  {
+   "name": "order_8_b",
+   "public": "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+   "expect": null
+  },
+  {
+   "name": "minus_one",
+   "public": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "expect": null
+  },
+  {
+   "name": "p",
+   "public": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "expect": null
+  },
+  {
+   "name": "p_plus_one",
+   "public": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "expect": null
+  },
+  {
+   "name": "zero_high_bit",
+   "public": "0000000000000000000000000000000000000000000000000000000000000080",
+   "expect": null
+  },
+  {
+   "name": "one_high_bit",
+   "public": "0100000000000000000000000000000000000000000000000000000000000080",
+   "expect": null
+  },
+  {
+   "name": "order_8_a_high_bit",
+   "public": "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b880",
+   "expect": null
+  },
+  {
+   "name": "order_8_b_high_bit",
+   "public": "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f11d7",
+   "expect": null
+  },
+  {
+   "name": "minus_one_high_bit",
+   "public": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "expect": null
+  },
+  {
+   "name": "p_high_bit",
+   "public": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "expect": null
+  },
+  {
+   "name": "p_plus_one_high_bit",
+   "public": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "expect": null
+  },
+  {
+   "name": "base",
+   "public": "0900000000000000000000000000000000000000000000000000000000000000",
+   "expect": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+  },
+  {
+   "name": "base_high_bit",
+   "public": "0900000000000000000000000000000000000000000000000000000000000080",
+   "expect": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+  },
+  {
+   "name": "base_plus_p",
+   "public": "f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "expect": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+  },
+  {
+   "name": "base_plus_p_high_bit",
+   "public": "f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "expect": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+  },
+  {
+   "name": "two_plus_p",
+   "public": "efffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "expect": "16a5fa305c5d113bc001e3978d88eec7cbc02a583fc84c8f2150cbe5c9c7ae4d"
+  },
+  {
+   "name": "two",
+   "public": "0200000000000000000000000000000000000000000000000000000000000000",
+   "expect": "16a5fa305c5d113bc001e3978d88eec7cbc02a583fc84c8f2150cbe5c9c7ae4d"
+  },
+  {
+   "name": "all_ones",
+   "public": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "expect": "28ab5292dfb8e6f38cdeec9cc7cea9410cadb38b25b068859cd4590961309627"
+  },
+  {
+   "name": "largest_without_the_high_bit",
+   "public": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "expect": "28ab5292dfb8e6f38cdeec9cc7cea9410cadb38b25b068859cd4590961309627"
+  }
+ ]
+}
