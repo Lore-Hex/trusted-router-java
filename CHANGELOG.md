@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - End-to-end encrypted (sealed) batches, for `/v1/chat/completions`, `/v1/responses`, `/v1/messages`
   and `/v1/embeddings`. `client.batches().create(...)` checks the gateway's sealing key, encrypts each
