@@ -199,9 +199,11 @@ public final class TrustedRouterClient implements Closeable {
      * @throws TrustedRouterException if the request or response fails validation, or the service returns an error
      */
     public ChatCompletion chatCompletions(ChatRequest request) throws TrustedRouterException {
+        CallOptions options = request.hasDefaultTimeout()
+                ? wholeAnswer(request.getCallOptions(), false) : wholeAnswer(request.getCallOptions());
         JsonElement json = json(
                 Transport.Plane.INFERENCE, "POST", "/chat/completions", request.toJson(false),
-                idempotent(request.getCallOptions()));
+                idempotent(options));
         return decodeResponse(json, ChatCompletion.class);
     }
 
@@ -266,7 +268,8 @@ public final class TrustedRouterClient implements Closeable {
     }
 
     /**
-     * Runs a first-class Synth/Fusion request with the orchestration timeout default.
+     * Runs a first-class Synth/Fusion request. Unless the call has a timeout of its own, it may take
+     * {@link TrustedRouter#DEFAULT_ANSWER_TIMEOUT_MILLIS}, whatever timeout the client's options have.
      *
      * @param request the request body and per-call options
      * @return the fusion
@@ -377,7 +380,7 @@ public final class TrustedRouterClient implements Closeable {
     public MessagesResponse messages(MessagesRequest request) throws TrustedRouterException {
         return decodeResponse(
                 json(Transport.Plane.INFERENCE, "POST", "/messages", request.toJson(),
-                        idempotent(request.getCallOptions())), MessagesResponse.class);
+                        idempotent(wholeAnswer(request.getCallOptions()))), MessagesResponse.class);
     }
 
     /**
@@ -390,7 +393,7 @@ public final class TrustedRouterClient implements Closeable {
     public ResponseObject responses(ResponsesRequest request) throws TrustedRouterException {
         return decodeResponse(
                 json(Transport.Plane.INFERENCE, "POST", "/responses", request.toJson(false),
-                        idempotent(request.getCallOptions())), ResponseObject.class);
+                        idempotent(wholeAnswer(request.getCallOptions()))), ResponseObject.class);
     }
 
     /**
@@ -860,6 +863,21 @@ public final class TrustedRouterClient implements Closeable {
 
     private JsonElement absoluteJson(String url) throws TrustedRouterException {
         return Transport.decodeJson(transport.executeAbsolute(url, "GET", false));
+    }
+
+    private CallOptions wholeAnswer(CallOptions given) {
+        return wholeAnswer(given, given.hasTimeoutOverride() || options.timeoutSet);
+    }
+
+    /**
+     * The options of a call that waits for a whole answer: an hour, unless a limit was given. A call
+     * timeout of the caller's own OkHttp client is one, though the SDK's takes its place, as before.
+     */
+    private CallOptions wholeAnswer(CallOptions given, boolean limited) {
+        if (limited || (options.httpClient != null && options.httpClient.callTimeoutMillis() != 0)) {
+            return given;
+        }
+        return given.toBuilder().timeoutMillis(TrustedRouter.DEFAULT_ANSWER_TIMEOUT_MILLIS).build();
     }
 
     private static CallOptions idempotent(CallOptions options) {

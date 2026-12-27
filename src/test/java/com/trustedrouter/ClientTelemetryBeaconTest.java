@@ -109,7 +109,7 @@ final class ClientTelemetryBeaconTest {
         assertThat(event.get("final_http_status").getAsInt()).isEqualTo(200);
         assertThat(event.get("sample_reason").getAsString()).isEqualTo("random");
         assertThat(event.get("sample_rate").getAsDouble()).isEqualTo(1.0d);
-        assertThat(event.get("configured_timeout_ms").getAsLong()).isEqualTo(120_000L);
+        assertThat(event.get("configured_timeout_ms").getAsLong()).isEqualTo(TrustedRouter.DEFAULT_ANSWER_TIMEOUT_MILLIS);
         JsonObject attempt = event.getAsJsonArray("attempts").get(0).getAsJsonObject();
         assertThat(attempt.get("host").getAsString()).isEqualTo("apex");
         assertThat(attempt.get("request_id").getAsString()).isEqualTo(REQUEST_ID);

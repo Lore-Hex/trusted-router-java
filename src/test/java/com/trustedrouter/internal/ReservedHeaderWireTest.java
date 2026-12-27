@@ -393,6 +393,19 @@ final class ReservedHeaderWireTest {
         assertThat(good.sent()).containsExactly(VALUE);
     }
 
+    @Test void noSilenceEndsACallOfTheSdksOwnClientEarly() {
+        RequestFactory factory = new RequestFactory(
+                com.trustedrouter.TrustedRouterOptions.builder().apiKey("sk-test").build());
+        OkHttpClient plain = factory.requestClient(com.trustedrouter.CallOptions.NONE, false);
+        assertThat(plain.callTimeoutMillis()).isEqualTo(120_000);
+        assertThat(plain.readTimeoutMillis()).isZero();
+        com.trustedrouter.CallOptions none = com.trustedrouter.CallOptions.builder().noTimeout().build();
+        assertThat(factory.requestClient(none, false).readTimeoutMillis()).isZero();
+        assertThat(factory.requestClient(none, true).readTimeoutMillis()).isZero();
+        assertThat(factory.requestClient(com.trustedrouter.CallOptions.NONE, true).readTimeoutMillis())
+                .isEqualTo(120_000);
+    }
+
     @Test void theEnforcerIsInstalledExactlyOncePerClient() {
         // Installed once in the RequestFactory constructor; requestClient()
         // derives per-call clients with newBuilder(), which COPIES the

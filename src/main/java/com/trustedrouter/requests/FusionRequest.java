@@ -28,12 +28,13 @@ public final class FusionRequest {
             chat.parameter(entry.getKey(), entry.getValue());
         }
         CallOptions options = builder.callOptions == null ? CallOptions.NONE : builder.callOptions;
-        if (!options.hasTimeoutOverride()) {
-            options = options.toBuilder()
+        if (options.hasTimeoutOverride()) {
+            chat.callOptions(options);
+        } else {
+            chat.defaultTimeout(options.toBuilder()
                     .timeout(Duration.ofMillis(TrustedRouter.DEFAULT_FUSION_TIMEOUT_MILLIS))
-                    .build();
+                    .build());
         }
-        chat.callOptions(options);
         chatRequest = chat.build();
     }
 

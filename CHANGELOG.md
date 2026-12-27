@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.1
+
+- An API call no longer fails because the server says nothing for ten seconds. That is OkHttp's own read timeout,
+  which ended every call that was not a stream, whatever timeout you gave: any answer that took longer than
+  ten seconds failed. The SDK's timeout is now the limit. An `OkHttpClient` that you pass in keeps a read
+  timeout that you set; ten seconds counts as not set.
+- `chatCompletions`, `responses`, `messages`, `fusion` and `synth` wait up to an hour for their answer, for each
+  attempt. The gateway allows an answer an hour, and nothing of it arrives before it is complete. The limit was
+  two minutes, and ten for a `FusionRequest`. A timeout that you give, to the call or to the client, counts as
+  before (a `FusionRequest` still looks only at the call's). With an `OkHttpClient` that has a call timeout, the
+  limit stays what it was. Streams and every other call keep their limits. The new
+  `TrustedRouter.DEFAULT_ANSWER_TIMEOUT_MILLIS` is the hour.
+- `noTimeout()` means none: OkHttp's ten seconds no longer hold with it, for streams either.
+- `ChatRequest.hasDefaultTimeout()` tells whether the timeout of a request is the ten minutes that
+  `FusionRequest.toChatRequest()` adds for a stream.
+
 ## 0.5.0
 
 - End-to-end encrypted (sealed) batches, for `/v1/chat/completions`, `/v1/responses`, `/v1/messages`

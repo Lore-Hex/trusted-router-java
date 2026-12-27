@@ -33,6 +33,8 @@ import okhttp3.RequestBody;
 public final class RequestFactory {
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final MediaType PLAIN_JSON = MediaType.get("application/json");
+    /** OkHttp's own read timeout. A client that has it was given none. */
+    private static final int OKHTTP_READ_TIMEOUT_MILLIS = 10_000;
 
     private final String apiKey;
     private final OkHttpClient client;
@@ -48,7 +50,8 @@ public final class RequestFactory {
     public RequestFactory(TrustedRouterOptions options) {
         this.apiKey = options.getApiKey();
         OkHttpClient configured = options.getHttpClient();
-        OkHttpClient base = configured == null ? new OkHttpClient() : configured;
+        OkHttpClient base = configured == null
+                ? new OkHttpClient.Builder().readTimeout(0L, TimeUnit.MILLISECONDS).build() : configured;
         // The reserved-header invariant is enforced at the wire, appended LAST
         // so it runs after every caller interceptor and on every OkHttp
         // physical call. Done once here, so no per-call client is built.
@@ -106,8 +109,11 @@ public final class RequestFactory {
 
     /**
      * Shapes timeouts for this call: buffered requests get a single call
-     * timeout; stream-opens get per-phase connect/read/write timeouts with
-     * the call timeout disabled so a long-lived stream is not killed.
+     * timeout, since an answer is silent until it is complete; stream-opens
+     * get per-phase connect/read/write timeouts with the call timeout disabled
+     * so a long-lived stream is not killed. OkHttp's own ten seconds of silence
+     * are never a limit; a read timeout that the caller's client was given is
+     * one for buffered requests, and for all without a timeout.
      *
      * @param options the options
      * @param streaming the streaming
@@ -115,10 +121,17 @@ public final class RequestFactory {
      */
     public OkHttpClient requestClient(CallOptions options, boolean streaming) {
         Long timeout = optionsTimeout(options);
-        if (timeout == null) {
+        boolean silenceUnset = client.readTimeoutMillis() == OKHTTP_READ_TIMEOUT_MILLIS;
+        if (timeout == null && !silenceUnset) {
             return client;
         }
         OkHttpClient.Builder builder = client.newBuilder();
+        if (silenceUnset) {
+            builder.readTimeout(0L, TimeUnit.MILLISECONDS);
+        }
+        if (timeout == null) {
+            return builder.build();
+        }
         if (streaming) {
             builder.connectTimeout(timeout.longValue(), TimeUnit.MILLISECONDS);
             builder.readTimeout(timeout.longValue(), TimeUnit.MILLISECONDS);

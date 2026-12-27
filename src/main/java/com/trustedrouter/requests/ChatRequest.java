@@ -13,6 +13,7 @@ import java.util.List;
 public final class ChatRequest {
     private final JsonObject body;
     private final CallOptions callOptions;
+    private final boolean defaultTimeout;
 
     private ChatRequest(Builder builder) {
         this.body = builder.body.deepCopy();
@@ -23,6 +24,7 @@ public final class ChatRequest {
             body.add("messages", new JsonArray());
         }
         this.callOptions = builder.callOptions == null ? CallOptions.NONE : builder.callOptions;
+        this.defaultTimeout = builder.defaultTimeout;
     }
 
     /**
@@ -60,6 +62,14 @@ public final class ChatRequest {
      * @return the call options
      */
     public CallOptions getCallOptions() { return callOptions; }
+    /**
+     * Whether the timeout in the call options is the ten minutes of silence that
+     * {@link FusionRequest#toChatRequest()} allows a stream, not one that was given. A call that waits
+     * for the whole answer may take {@link TrustedRouter#DEFAULT_ANSWER_TIMEOUT_MILLIS} then.
+     *
+     * @return whether the timeout was added by the SDK
+     */
+    public boolean hasDefaultTimeout() { return defaultTimeout; }
 
     /**
      * Creates a role/content message object.
@@ -89,6 +99,7 @@ public final class ChatRequest {
         private final JsonArray messages = new JsonArray();
         private final JsonArray tools = new JsonArray();
         private CallOptions callOptions;
+        private boolean defaultTimeout;
 
         private Builder() {
             body.add("messages", messages);
@@ -287,7 +298,16 @@ public final class ChatRequest {
          * @param value the call options
          * @return this builder
          */
-        public Builder callOptions(CallOptions value) { this.callOptions = value; return this; }
+        public Builder callOptions(CallOptions value) {
+            this.callOptions = value;
+            this.defaultTimeout = false;
+            return this;
+        }
+        Builder defaultTimeout(CallOptions value) {
+            this.callOptions = value;
+            this.defaultTimeout = true;
+            return this;
+        }
         /**
          * Builds the configured value.
          *
