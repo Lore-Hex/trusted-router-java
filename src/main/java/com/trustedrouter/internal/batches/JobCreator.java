@@ -41,11 +41,13 @@ final class JobCreator {
     /** The requests in the form that is sealed, in their order. */
     static final class Requests {
         final List<byte[]> texts = new ArrayList<>();
+        /** The caller's names for them, or null when the job file is not to keep those. */
+        final List<String> customIds;
         private final List<Integer> sizes = new ArrayList<>();
-        private final List<String> customIds = new ArrayList<>();
         private long held;
 
-        Requests(Iterable<RequestItem> given) throws IOException {
+        Requests(Iterable<RequestItem> given, boolean keepCustomIds) throws IOException {
+            customIds = keepCustomIds ? new ArrayList<>() : null;
             for (RequestSource source = new RequestSource(given); source.hasNext(); ) {
                 RequestItem item = source.next();
                 int index = sizes.size();
@@ -55,19 +57,23 @@ final class JobCreator {
                 if (item == null) { throw invalid("a request must be an object", index); }
                 if (item.text == null && !item.tooLong) { throw invalid("a request that is not JSON", index); }
                 sizes.add(item.tooLong ? CreateBody.MAX_BYTES : item.text.length);
-                customIds.add(item.customId);
-                keep(item.text, sizes.get(index));
+                keep(item, sizes.get(index));
             }
             if (sizes.isEmpty()) { throw invalid("a batch needs at least one request", null); }
         }
 
-        /** Requests that together are longer than a create are only counted: they are refused for that in the end. */
-        private void keep(byte[] text, int size) {
+        /**
+         * Requests that together are longer than a create are only counted: they are refused for that in the end. Each
+         * name is in its request's text too, so the limit of the texts is one for the names as well.
+         */
+        private void keep(RequestItem item, int size) {
             held += size;
             if (held < CreateBody.MAX_BYTES) {
-                texts.add(text);
+                texts.add(item.text);
+                if (customIds != null) { customIds.add(item.customId); }
             } else {
                 texts.clear();
+                if (customIds != null) { customIds.clear(); }
             }
         }
 
@@ -242,7 +248,7 @@ final class JobCreator {
         JobFile.Replaces replaced = replaces == null ? null : replaceable(replaces);
         checker.ready();
         JobFile.ResultKey resultKey = resultKey(batch.resultKey);
-        Requests requests = new Requests(batch.requests);
+        Requests requests = new Requests(batch.requests, batch.keepCustomIds);
         Draft draft = new Draft(owner, endpoint, model, pool, resultKey, requests, Hpke.randomBytes(machine.random(), 16));
         draft.requireFitting();
 
@@ -257,7 +263,7 @@ final class JobCreator {
             EpochDocument.Epoch epoch = to.key.choice().epoch();
             BatchView view = new BatchView(to.header.encode(), to.sender.enc, epoch.id, epoch.resultSigningKey);
             job = JobFile.sealed(view, resultKey, epoch.sealNotAfter, epoch.openNotAfter, to.key.evidence(),
-                    JobPlace.bodyName(place.file()), replaced, batch.keepCustomIds ? requests.customIds : null);
+                    JobPlace.bodyName(place.file()), replaced, requests.customIds);
             encoded = folder.files.ofNew(place, job);
             original = written.write(body);
             if (replaces != null) { requireStillReplaceable(replaces, replaced); }

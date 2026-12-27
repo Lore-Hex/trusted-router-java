@@ -1693,9 +1693,25 @@
   {
     "id": "job-creator-custom-ids",
     "file": "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
-    "before": "batch.keepCustomIds ? requests.customIds : null",
-    "after": "requests.customIds",
+    "before": "new Requests(batch.requests, batch.keepCustomIds)",
+    "after": "new Requests(batch.requests, true)",
     "test": "com.trustedrouter.internal.batches.CreateTest.theNamesOfTheRequestsStayOutOfTheJobFileWhenTheyAreNotToBeKept",
+    "group": "batches"
+  },
+  {
+    "id": "job-creator-custom-ids-let-go",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
+    "before": "                if (customIds != null) { customIds.clear(); }\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.CreateTest.requestsThatTogetherAreTooLongAreOnlyCounted",
+    "group": "batches"
+  },
+  {
+    "id": "job-creator-custom-ids-collected",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
+    "before": "customIds = keepCustomIds ? new ArrayList<>() : null;",
+    "after": "customIds = new ArrayList<>();",
+    "test": "com.trustedrouter.internal.batches.CreateTest.requestsThatTogetherAreTooLongAreOnlyCounted",
     "group": "batches"
   },
   {

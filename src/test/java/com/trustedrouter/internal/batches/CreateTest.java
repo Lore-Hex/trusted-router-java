@@ -509,12 +509,18 @@ class CreateTest {
 
     @Test
     void requestsThatTogetherAreTooLongAreOnlyCounted() throws Exception {
-        RequestItem item = new RequestItem("a", body("text", new JsonPrimitive("x".repeat(4 * 1024 * 1024))));
-        assertThat(new JobCreator.Requests(List.of(item, item)).texts).containsExactly(item.text, item.text);
-        JobCreator.Requests over = new JobCreator.Requests(Collections.nCopies(400, item));
+        JsonObject body = body("text", new JsonPrimitive("x".repeat(4 * 1024 * 1024)));
+        RequestItem item = new RequestItem("a", body);
+        RequestItem next = new RequestItem("b", body);
+        JobCreator.Requests two = new JobCreator.Requests(List.of(item, next), true);
+        assertThat(two.texts).containsExactly(item.text, next.text);
+        assertThat(two.customIds).containsExactly("a", "b");
+        JobCreator.Requests over = new JobCreator.Requests(Collections.nCopies(400, item), true);
         assertThat(over.texts).isEmpty();
+        assertThat(over.customIds).isEmpty();
         assertThat(over.count()).isEqualTo(400);
         assertThat(over.sizes()).hasSize(400).containsOnly(item.text.length);
+        assertThat(new JobCreator.Requests(List.of(item, next), false).customIds).isNull();
     }
 
     /** One byte less, and it goes. */
