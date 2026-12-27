@@ -118,6 +118,8 @@ final class AnswerTimeoutTest {
                 assertThat(limits(ask, options(), http(), CallOptions.builder().timeoutMillis(given).build()))
                         .as(name).containsExactly(given, 0L);
             }
+            assertThat(limits(ask, options(), http(), CallOptions.builder().noTimeout().build()))
+                    .as(name).containsExactly(0L, 0L);
             assertThat(limits(ask, options(), http().callTimeout(13, TimeUnit.SECONDS), CallOptions.NONE))
                     .as(name + ", as before").containsExactly(TEN_MINUTES, 0L);
         }
@@ -145,8 +147,10 @@ final class AnswerTimeoutTest {
             }
             assertThat(control.takeRequest().getBody().readUtf8())
                     .contains("\"configured_timeout_ms\":" + HOUR + ",");
-            assertThat(new RequestFactory(options).requestClient(CallOptions.NONE, false).readTimeoutMillis())
-                    .isZero();
+            OkHttpClient sent = new RequestFactory(options)
+                    .requestClient(CallOptions.builder().timeoutMillis(HOUR).build(), false);
+            assertThat(sent.callTimeoutMillis()).isEqualTo((int) HOUR);
+            assertThat(sent.readTimeoutMillis()).isZero();
         }
     }
 
@@ -168,6 +172,9 @@ final class AnswerTimeoutTest {
         assertThat(limits((client, options) -> client.chatCompletionsChunks(fusion(options).toChatRequest()),
                 options(), http(), CallOptions.NONE))
                 .containsExactly(0L, TEN_MINUTES);
+        assertThat(limits((client, options) -> client.chatCompletionsChunks(chat(options)),
+                options(), http().readTimeout(11, TimeUnit.SECONDS), CallOptions.NONE))
+                .as("a stream has the SDK's limit, as before").containsExactly(0L, TWO_MINUTES);
     }
 
     private static ChatRequest chat(CallOptions options) {

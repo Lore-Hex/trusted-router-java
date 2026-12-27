@@ -772,8 +772,9 @@ minutes; those of encrypted batches have limits of their own.
 `TrustedRouterOptions.timeout(...)` sets the limit for the client and `CallOptions.timeout(...)` that of one
 call. A `FusionRequest` looks only at the call's. `noTimeout()` is no limit.
 
-An `OkHttpClient` of your own keeps the read timeout that you set on it for every call that is not a stream;
-OkHttp's default of ten seconds counts as not set. If it has a call timeout, an answer may take two minutes
+An `OkHttpClient` of your own keeps the read timeout that you set on it for every call that is not a stream or
+an encrypted batch; OkHttp's default of ten seconds counts as not set. A stream may be silent for as long as the
+SDK's timeout allows, whatever the client's read timeout is: use `CallOptions.timeout(...)` there. If it has a call timeout, an answer may take two minutes
 instead of an hour (ten from a `FusionRequest`), unless you set a timeout as above.
 
 ## Domain failover
