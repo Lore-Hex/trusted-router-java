@@ -36,7 +36,7 @@ source into your local Maven repository:
 ```sh
 git clone --branch v0.5.0 --depth 1 https://github.com/Lore-Hex/trusted-router-java.git
 cd trusted-router-java
-./gradlew check publishToMavenLocal -PlocalPublication
+./gradlew publishToMavenLocal -PlocalPublication
 ```
 
 The dependency coordinates below work with that local installation. Gradle consumers must
