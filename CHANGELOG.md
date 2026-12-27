@@ -2,7 +2,7 @@
 
 ## 0.5.1
 
-- No call fails any more because the server says nothing for ten seconds. That is OkHttp's own read timeout,
+- An API call no longer fails because the server says nothing for ten seconds. That is OkHttp's own read timeout,
   which ended every call that was not a stream, whatever timeout you gave: any answer that took longer than
   ten seconds failed. The SDK's timeout is now the limit. An `OkHttpClient` that you pass in keeps a read
   timeout that you set; ten seconds counts as not set.
