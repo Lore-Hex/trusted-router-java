@@ -59,7 +59,7 @@ class ShownTypesTest {
         Constructor<?> answer = Class.forName(JobReader.class.getName() + "$Answer").getDeclaredConstructors()[0];
         answer.setAccessible(true);
         return Map.ofEntries(
-                entry("Answer[200]", answer.newInstance(Reply.answer(200, null, bytes), json)),
+                entry("Answer[]", answer.newInstance(json, 1.0)),
                 entry("Detail[1]", new ApiAnswers.Detail(1, WORDS, WORDS)),
                 entry("Claims", new Attestation.Claims(new Attestation.Times(1, 2, null), WORDS, WORDS)),
                 entry("CheckedRecipient",

@@ -370,10 +370,10 @@ class CreateAnswersTest {
     @Test
     void anAnswerThatIsTooLargeIsToldWithTheLimitsAndWhatHelps() {
         assertThat(CreateErrors.TOO_LARGE).isEqualTo("the gateway's answer to a read of it by its id is over a limit of this "
-                + "library, so nothing in it was looked at. It may be as large as a quarter of the memory that this Java "
-                + "process may use, up to 2 GiB, and have 1,000,000 values in 1,000 nested levels that take half of that "
-                + "memory at most. If the process may use less than 8 GiB, more (-Xmx) can help: refresh() the job then. "
-                + "Where large answers are expected, make smaller batches.");
+                + "library, so nothing in it was looked at. It may be as large as an eighth of the memory that this Java "
+                + "process may use, up to 2 GiB, and have 1,000,000 values in 1,000 nested levels that take a quarter of that "
+                + "memory at most. More memory (-Xmx) raises the size, up to 2 GiB with 16 GiB of memory, and what the values "
+                + "may take: refresh() the job then. Where large answers are expected, make smaller batches.");
         assertThat(List.of(StrictJson.MAX_VALUES, StrictJson.MAX_DEPTH)).containsExactly(1_000_000, 1_000);
     }
 

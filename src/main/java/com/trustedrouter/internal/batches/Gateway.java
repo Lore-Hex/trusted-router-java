@@ -14,6 +14,9 @@ interface Gateway {
     /** How many bytes of a read's body are taken at most. A longer one is refused. */
     int readLimit();
 
+    /** How much memory the values of a read may take, by the estimate of {@link StrictJson}. */
+    long readMemory();
+
     /** {@code GET /sealing-key}, with nothing of the client's. */
     Reply sealingKey() throws IOException;
 

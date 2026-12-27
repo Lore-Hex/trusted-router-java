@@ -23,8 +23,8 @@ import java.util.NoSuchElementException;
  * cause of an {@link UncheckedIOException}. An unchecked exception of your own result key goes on as it is.
  *
  * <p>The first failure, whatever it was, is the end of these results. A loop has nothing more to go through
- * then, and {@link #read()} throws the same error again, never null, so that a reading that broke off does
- * not look like one that came to its end. To try once more, ask the job for its {@code results()} again.
+ * then, and each further {@link #read()} throws, as is said there, and never gives null. So a reading that broke
+ * off does not look like one that came to its end. To try once more, ask the job for its {@code results()} again.
  */
 public final class SealedBatchResults implements Iterable<SealedBatchResult> {
     /** Opens one answer of a set that has been checked. */

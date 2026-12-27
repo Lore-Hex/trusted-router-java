@@ -11,7 +11,6 @@ import com.trustedrouter.batches.Batches;
 import com.trustedrouter.batches.SealedBatchJob;
 import com.trustedrouter.batches.SealedBatchState;
 import com.trustedrouter.internal.SingleSender.Reply;
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -163,13 +162,8 @@ class EndedProcessTest {
 
     /** Starts the program, with everything that it says in a file that a failure shows. */
     private Process started(StandInServer server, String part, String last) throws IOException {
-        ProcessBuilder program = new ProcessBuilder(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xshare:auto",
-                EndingProgram.class.getName(), server.url(), world.folder.toString(), part, last);
-        // Too long for a command line on Windows.
-        program.environment().put("CLASSPATH", System.getProperty("java.class.path"));
-        File said = folder.resolve("said.txt").toFile();
-        return program.redirectErrorStream(true).redirectOutput(said).start();
+        return OwnProcess.start(folder.resolve("said.txt"), List.of("-Xshare:auto"), EndingProgram.class, server.url(),
+                world.folder.toString(), part, last);
     }
 
     private void endedBy(Process process, boolean itself) throws Exception {

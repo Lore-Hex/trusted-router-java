@@ -605,11 +605,11 @@ class PoolCreateTest {
         // Six values for each answer and three for each run, and some around them.
         int values = 9 * count + 30;
         assertThat(values).isLessThan(StrictJson.MAX_VALUES);
-        assertThat(StrictJson.read(read, 9 * count, StrictJson.MAX_MEMORY)).isNull();
-        // The README says that 512 MiB are enough when each answer has 1 KB. The parallel collector counts 455 of them.
-        long heap = 455L << 20;
+        assertThat(StrictJson.read(read, 9 * count, Long.MAX_VALUE)).isNull();
+        // The README says that 1 GiB is enough when each answer has 1 KB. The parallel collector counts 910 MiB of it.
+        long heap = 910L << 20;
         long longer = count * (sealedLength(1024) - sealedLength(utf8(StandInGateway.plaintext(world.held(), 0)).length));
-        assertThat(read.length + longer).isLessThan(heap / 4);
-        assertThat(StrictJson.read(read, values, heap / 2 - longer)).isNotNull();
+        assertThat(read.length + longer).isLessThan(heap / 8);
+        assertThat(StrictJson.read(read, values, heap / 4 - longer)).isNotNull();
     }
 }

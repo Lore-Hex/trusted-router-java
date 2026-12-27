@@ -563,19 +563,23 @@ Encrypted batches have these limits in this client:
   whose body asks for one, or for web search, fails and is not charged. In a Pool order, `create`
   refuses the batch.
 - **Complete results only**, and no deletion by the owner. A read brings the whole set of answers,
-  which is held in memory while it is checked. It may be as large as a quarter of the heap that the
-  process may use, and 2 GiB at most, and may have 1,000,000 values in 1,000 nested levels that take
-  half of the heap at most. One over a limit ends with the reason `too_large`, and a create that needs
-  such a read to learn its outcome ends as uncertain, with the same reason. A larger heap (`-Xmx`) can
-  help while it is below 8 GiB. Where you expect large answers, make smaller batches: 512 MiB are enough
-  for 50,000 answers of 1 KB each. Checking the signatures of that many can take a minute or more.
+  which is held in memory while it is checked. It may be as large as an eighth of the heap that the
+  process may use, and 2 GiB at most, and may have 1,000,000 values in 1,000 nested levels that take a
+  quarter of the heap at most. One over a limit ends with the reason `too_large`, and a create that
+  needs such a read to learn its outcome ends as uncertain, with the same reason. A larger heap
+  (`-Xmx`) raises the size, up to 2 GiB with 16 GiB of heap, and what the values may take, but neither
+  their number nor their levels. Where you expect large answers, make smaller batches: 1 GiB of heap is
+  enough for 50,000 answers of 1 KB each to an X25519 result key (an X-Wing key adds 1.4 KB to each).
+  Checking the signatures of that many can take a minute or more. The limits leave room for the
+  library's own work on one read: what your program holds at that time, such as many results at once or
+  the answers to other reads, comes on top.
 - **50,000 requests and 10 MiB** in one batch at most. The 10 MiB are the sealed body's, which is about
   7.5 MiB of requests.
 - **1,000 nested levels of JSON** are written and read: `create` refuses a request that goes deeper
   before it sends anything, and an answer that does, or that is no JSON at all, is in `getPlaintext()`
   alone (`getCustomId()`, `getResponse()` and `getError()` are null). So is an answer that would take
-  more than half of the heap with its values. A response or an error that is not an object is there
-  alone as well.
+  more than a quarter of the heap with its values. A response or an error that is not an object is
+  there alone as well.
 - There is no command-line program for batches.
 
 Unsealed batches use the plain batch API, and need none of this:

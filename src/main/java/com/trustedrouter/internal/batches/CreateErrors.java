@@ -19,10 +19,10 @@ final class CreateErrors {
             + "`replaces` (then a second batch may run and be charged beside the first).";
     /** Of a batch whose answer nobody has looked at: the limits, and what can be done about them. */
     static final String TOO_LARGE = "the gateway's answer to a read of it by its id is over a limit of this library, so "
-            + "nothing in it was looked at. It may be as large as a quarter of the memory that this Java process may use, up "
-            + "to 2 GiB, and have 1,000,000 values in 1,000 nested levels that take half of that memory at most. If the "
-            + "process may use less than 8 GiB, more (-Xmx) can help: refresh() the job then. Where large answers are "
-            + "expected, make smaller batches.";
+            + "nothing in it was looked at. It may be as large as an eighth of the memory that this Java process may use, up "
+            + "to 2 GiB, and have 1,000,000 values in 1,000 nested levels that take a quarter of that memory at most. More "
+            + "memory (-Xmx) raises the size, up to 2 GiB with 16 GiB of memory, and what the values may take: refresh() the "
+            + "job then. Where large answers are expected, make smaller batches.";
     /** What the gateway takes in a sealed Pool order, by the name that its answer has for the member. */
     private static final Map<String, String> TERMS = Map.of(
             "model", "A Pool order takes a grade as its model: \"advanced\", \"professional\" or \"efficient\", with or "

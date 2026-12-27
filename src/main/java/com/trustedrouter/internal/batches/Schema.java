@@ -137,10 +137,12 @@ final class Schema {
         if (length > limit) { throw refused("too_large", what + " exceeds " + limit + " bytes"); }
     }
 
-    private static byte[] spelled(JsonObject checked) throws SealedFormatException {
+    /** The one spelling. One that is too long is not made: a byte more than the limit stands for it, which no check takes. */
+    private byte[] spelled(JsonObject checked) throws SealedFormatException {
         try {
-            return JsonText.ascii(checked);
-        } catch (JsonText.Refused impossible) {
+            return JsonText.ascii(checked, limit);
+        } catch (JsonText.Refused over) {
+            if (over.isTooLong()) { return new byte[limit + 1]; }
             throw refused("not_one_spelling", "an object that was checked cannot be written");
         }
     }

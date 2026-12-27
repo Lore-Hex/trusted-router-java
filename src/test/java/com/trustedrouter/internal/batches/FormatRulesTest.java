@@ -326,6 +326,36 @@ class FormatRulesTest {
         assertThat(Schema.SEALED_DETAIL.rebuildFields(detail)).hasSizeGreaterThan(Schema.MAX_DETAIL_BYTES);
     }
 
+    /** Every other index from ten million on, as a kept entry names them, in a text of this length. */
+    static String items(int length) {
+        StringBuilder items = new StringBuilder(length);
+        long index = 10_000_000;
+        for (; length - items.length() > 16; index += 2) { items.append(index).append(','); }
+        // The last one takes the 8 to 16 characters that are left.
+        int left = length - items.length();
+        return items.append(left == 8 ? String.valueOf(index) : "1" + "0".repeat(left - 1)).toString();
+    }
+
+    /** Of a summary over its limit no more is held than shows its size, whatever an answer says. */
+    @Test
+    void anObjectOverItsLimitIsNotWrittenAgain() throws Exception {
+        int most = Schema.MAX_SUMMARY_BYTES;
+        JsonObject summary = sample("final summary");
+        JsonObject kept = Vectors.parse("{\"run\":\"9-1\",\"items\":\"\"}");
+        JsonArray all = new JsonArray();
+        all.add(kept);
+        summary.add("kept", all);
+        int items = most - JsonText.ascii(summary).length;
+        kept.addProperty("items", items(items));
+        assertThat(Schema.FINAL_SUMMARY.rebuildFields(summary)).hasSize(most).startsWith('{');
+        for (int more : new int[] {1, 2 * most}) {
+            kept.addProperty("items", items(items + more));
+            byte[] over = Schema.FINAL_SUMMARY.rebuildFields(summary);
+            assertThat(Arrays.equals(over, new byte[most + 1])).isTrue();
+            refused("too_large", () -> Schema.FINAL_SUMMARY.read(over));
+        }
+    }
+
     /** Written here once more, field by field. That it is what the other clients write is shown by the shared vectors. */
     private static byte[] fields(String label, byte[]... fields) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

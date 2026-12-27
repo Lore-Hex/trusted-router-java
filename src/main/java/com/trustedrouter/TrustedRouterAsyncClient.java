@@ -581,7 +581,7 @@ public final class TrustedRouterAsyncClient {
             return cancelled;
         }
 
-        private synchronized boolean endsUncancelled() {
+        synchronized boolean endsUncancelled() {
             over = true;
             return !cancelled;
         }
@@ -615,8 +615,10 @@ public final class TrustedRouterAsyncClient {
 
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
+            // A call that was over first ends the future itself, with what it gave, which may be about to happen.
+            if (!cancelsTheCall()) { return isCancelled(); }
             // The call first, then the future: whoever sees it cancelled can count on nothing more being sent.
-            if (cancelsTheCall()) { token.cancel(); }
+            token.cancel();
             boolean done = super.cancel(mayInterruptIfRunning);
             if (done && mayInterruptIfRunning) { interruptRunner(); }
             return done;

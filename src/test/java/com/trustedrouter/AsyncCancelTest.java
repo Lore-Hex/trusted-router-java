@@ -99,6 +99,27 @@ final class AsyncCancelTest {
         assertThat(cancelled).hasValue(1);
     }
 
+    /** The call is over when somebody cancels it, and its result is on its way to the future. */
+    @Test
+    void aCancelThatComesAfterTheEndOfTheCallChangesNothing() throws Exception {
+        CountDownLatch answer = new CountDownLatch(1);
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) throws InterruptedException {
+                answer.await(20, TimeUnit.SECONDS);
+                return new MockResponse().setBody("{\"data\":[]}");
+            }
+        });
+        CompletableFuture<?> future = client().models();
+        assertThat(((TrustedRouterAsyncClient.CancellableFuture<?>) future).endsUncancelled()).isTrue();
+        assertThat(future.cancel(true)).isFalse();
+        assertThat(future).isNotDone();
+        answer.countDown();
+        assertThat(future.get(20, TimeUnit.SECONDS)).isNotNull();
+        assertThat(future.isCancelled()).isFalse();
+        assertThat(cancelled).hasValue(0);
+    }
+
     @Test
     void aCallThatHadItsResultStillGivesIt() throws Exception {
         server.enqueue(new MockResponse().setBody("{\"data\":[]}"));

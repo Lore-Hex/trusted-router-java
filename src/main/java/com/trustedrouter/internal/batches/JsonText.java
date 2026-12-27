@@ -62,14 +62,23 @@ final class JsonText {
      * with one is refused.
      */
     static byte[] utf8(JsonElement value, int limit) throws Refused {
-        byte[] text = new JsonText(false, limit).written(value).getBytes(StandardCharsets.UTF_8);
-        if (text.length > limit) { throw new Refused(true); }
-        return text;
+        return bytes(new JsonText(false, limit).written(value), limit);
     }
 
     /** The value in ASCII: every character from U+007F on is an escape, in lower case. */
     static byte[] ascii(JsonElement value) throws Refused {
-        return new JsonText(true, Integer.MAX_VALUE).written(value).getBytes(StandardCharsets.US_ASCII);
+        return ascii(value, Integer.MAX_VALUE);
+    }
+
+    /** The same in at most {@code limit} bytes. */
+    static byte[] ascii(JsonElement value, int limit) throws Refused {
+        return bytes(new JsonText(true, limit).written(value), limit);
+    }
+
+    private static byte[] bytes(String written, int limit) throws Refused {
+        byte[] text = written.getBytes(StandardCharsets.UTF_8);
+        if (text.length > limit) { throw new Refused(true); }
+        return text;
     }
 
     private String written(JsonElement value) throws Refused {

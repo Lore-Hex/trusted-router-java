@@ -55,12 +55,17 @@ final class ApiAnswers {
 
     /** An API answer: its size first, then its bytes, then ordinary JSON. */
     static JsonElement read(byte[] raw, long limit, String what) throws SealedFormatException {
+        return read(raw, limit, StrictJson.MAX_MEMORY, what);
+    }
+
+    /** The same with a memory of its own for the values. */
+    static JsonElement read(byte[] raw, long limit, long memory, String what) throws SealedFormatException {
         requireSize(raw, limit, what);
         requireText(raw, what);
         try {
-            return StrictJson.parse(raw, StrictJson.MAX_VALUES, StrictJson.MAX_MEMORY).value;
+            return StrictJson.parse(raw, StrictJson.MAX_VALUES, memory).value;
         } catch (StrictJson.TooMuch over) {
-            throw refused(TOO_LARGE, what + " has more values, or more levels of them, than are read here");
+            throw refused(TOO_LARGE, what + " " + over.limit);
         } catch (StrictJson.NotJson other) {
             throw refused("not_json", what);
         }

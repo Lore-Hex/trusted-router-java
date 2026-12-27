@@ -60,10 +60,22 @@ final class StandInGateway implements Gateway {
     final Deque<Answer> readAnswers = new ArrayDeque<>();
     /** Runs when a create arrives, before it is answered. */
     Consumer<byte[]> onCreate = body -> { };
+    /** Runs when the answer to a read is here, before the client looks at anything in it. */
+    Runnable onAnswerHere = () -> { };
     String apiKey = "unit-caller";
-    int readLimit = 1 << 26;
+    /** What a read may take, which is the same here whatever memory the tests have. */
+    int readLimit;
+    long readMemory;
     /** The run that gives the answers of a Pool order. */
     String run = "9-1";
+
+    StandInGateway() { usualLimits(); }
+
+    /** More than any read of the tests needs. */
+    void usualLimits() {
+        readLimit = 1 << 26;
+        readMemory = 1L << 28;
+    }
 
     /** A new epoch, whose key is answered from now on. The gateway still opens for the earlier ones. */
     void renew() {
@@ -326,7 +338,41 @@ final class StandInGateway implements Gateway {
     }
 
     /** What a client reads of an answer has these limits. */
-    enum Limit { BYTES, LEVELS, VALUES }
+    enum Limit { BYTES, LEVELS, VALUES, MEMORY }
+
+    /** What an answer over this limit is refused with. */
+    String told(Limit limit) {
+        return switch (limit) {
+            case BYTES -> " answer exceeds " + readLimit + " bytes";
+            case LEVELS -> " answer has more than 1000 nested levels";
+            case VALUES -> " answer has more than 1000000 values";
+            case MEMORY -> " answer has values that would take more than " + readMemory + " bytes of memory";
+        };
+    }
+
+    /** What these values take by the estimate of {@link StrictJson}, written down here once more. */
+    static long memoryOf(JsonElement value) {
+        long memory = 100;
+        if (value instanceof JsonArray list) {
+            memory += 100;
+            for (JsonElement one : list) { memory += memoryOf(one); }
+        } else if (value instanceof JsonObject object) {
+            memory += 100;
+            for (String name : object.keySet()) { memory += 200 + ofText(name) + memoryOf(object.get(name)); }
+        } else if (value instanceof JsonPrimitive primitive && !primitive.isBoolean()) {
+            String text = primitive.getAsString();
+            memory += primitive.isString() ? ofText(text) : text.length();
+        }
+        return memory;
+    }
+
+    /** An ASCII text has its length. One with an escape has eight times that. */
+    private static long ofText(String text) {
+        for (int at = 0; at < text.length(); at++) {
+            if (text.charAt(at) < ' ') { return 8L * text.length(); }
+        }
+        return text.length();
+    }
 
     private static int valuesOf(JsonElement value) {
         int count = 1;
@@ -341,6 +387,7 @@ final class StandInGateway implements Gateway {
     /** This answer to a read, brought to a limit, or as little over it as can be. What it said before is all in it. */
     Reply atLimit(Limit limit, boolean over, JsonObject answer) {
         int more = over ? 1 : 0;
+        usualLimits();
         JsonArray unknown = new JsonArray();
         if (limit == Limit.LEVELS) {
             for (int level = 2; level < StrictJson.MAX_DEPTH + more; level++) {
@@ -350,10 +397,13 @@ final class StandInGateway implements Gateway {
             }
         } else if (limit == Limit.VALUES) {
             for (int count = valuesOf(answer) + 1; count < StrictJson.MAX_VALUES + more; count++) { unknown.add(0); }
+        } else if (limit == Limit.MEMORY) {
+            unknown.add("\n" + "x".repeat(1000));
         }
         answer.add("unknown", unknown);
         Reply reply = reply(200, answer);
-        readLimit = limit == Limit.BYTES ? reply.body().length - more : 1 << 26;
+        if (limit == Limit.BYTES) { readLimit = reply.body().length - more; }
+        if (limit == Limit.MEMORY) { readMemory = memoryOf(answer) - more; }
         return reply;
     }
 
@@ -371,9 +421,16 @@ final class StandInGateway implements Gateway {
         return apiKey;
     }
 
+    /** The client asks for it once an answer to a read is here. */
     @Override
     public int readLimit() {
+        onAnswerHere.run();
         return readLimit;
+    }
+
+    @Override
+    public long readMemory() {
+        return readMemory;
     }
 
     private Reply answered(String request, byte[] body, BatchView view, Answer answer) throws IOException {

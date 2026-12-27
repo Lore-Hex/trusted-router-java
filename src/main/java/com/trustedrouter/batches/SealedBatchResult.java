@@ -7,8 +7,8 @@ import com.google.gson.JsonObject;
  *
  * <p>{@link #getPlaintext()} has every answer as it opened. The library reads the name, the response and the
  * error from it when it is JSON with 1000 nested levels at most. Of any other answer all three are null. They are
- * null as well when the answer with its values, by a cautious estimate, would take more than half of the memory that
- * this Java process may use. A name that is no text is null too, and so is a response or an error that is not an
+ * null as well when the answer with its values, by a cautious estimate, would take more than a quarter of the memory
+ * that this Java process may use. A name that is no text is null too, and so is a response or an error that is not an
  * object: the plaintext has them.
  */
 public final class SealedBatchResult {

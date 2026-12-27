@@ -98,8 +98,10 @@ class StrictJsonTest {
         assertThat(read("{\"a\":".repeat(1_000_000))).isNull();
         assertThat(StrictJson.read(Bytes.ascii("[1,2,3]"), 4, Long.MAX_VALUE)).isNotNull();
         assertThat(StrictJson.read(Bytes.ascii("[1,2,3]"), 3, Long.MAX_VALUE)).isNull();
-        assertThat(read("[" + "1,".repeat(StrictJson.MAX_VALUES) + "1]")).isNull();
-        assertThat(read("[" + "1,".repeat(StrictJson.MAX_VALUES - 2) + "1]")).isNotNull();
+        // As many values as a text may have, whatever memory there is for them here, and one more.
+        byte[] most = Bytes.ascii("[" + "1,".repeat(StrictJson.MAX_VALUES - 2) + "1]");
+        assertThat(StrictJson.read(most, StrictJson.MAX_VALUES, Long.MAX_VALUE)).isNotNull();
+        assertThat(read("[" + "1,".repeat(StrictJson.MAX_VALUES - 1) + "1]")).isNull();
     }
 
     /** With this much memory a text is read, and with one byte less it is not. */
@@ -121,17 +123,14 @@ class StrictJsonTest {
         // A text with an escape, or with a character outside ASCII, is there several times over while it is made.
         takes(100 + 8 * 5, "\"a\\nbc\\t\"");
         takes(100 + 8 * 3, "\"a\u00e9\"");
-        assertThat(StrictJson.MAX_MEMORY).isEqualTo(Runtime.getRuntime().maxMemory() / 2);
-        assertThat(StrictJson.read(overTheMemory())).isNull();
-    }
-
-    /** One text that would take more than half of this process's memory while it is made, and much less in the end. */
-    static byte[] overTheMemory() {
+        // Where nothing else is said, this is the limit: here one text would take more while it is made, and much less in the end.
+        assertThat(StrictJson.MAX_MEMORY).isEqualTo(Runtime.getRuntime().maxMemory() / 4);
         byte[] text = new byte[Math.toIntExact(StrictJson.MAX_MEMORY / 8) + 4];
         Arrays.fill(text, (byte) 'x');
         System.arraycopy(Bytes.ascii("\"\\n"), 0, text, 0, 3);
         text[text.length - 1] = '"';
-        return text;
+        assertThat(StrictJson.read(text)).isNull();
+        assertThat(StrictJson.read(text, 1, StrictJson.MAX_MEMORY + 200)).isNotNull();
     }
 
     @Test
@@ -139,20 +138,26 @@ class StrictJsonTest {
         assertThat(read("[" + "0,".repeat(300_000) + "0]").value.getAsJsonArray()).hasSize(300_001);
     }
 
-    private static void refused(Class<? extends StrictJson.NotJson> as, byte[] raw, int values, long memory) {
-        assertThatThrownBy(() -> StrictJson.parse(raw, values, memory)).isExactlyInstanceOf(as);
+    private static void tooMuch(String limit, String text, int values, long memory) {
+        assertThatThrownBy(() -> StrictJson.parse(Bytes.ascii(text), values, memory))
+                .isInstanceOfSatisfying(StrictJson.TooMuch.class, over -> assertThat(over.limit).isEqualTo(limit));
+    }
+
+    private static void noJson(byte[] raw) {
+        assertThatThrownBy(() -> StrictJson.parse(raw, 4, 503)).isExactlyInstanceOf(StrictJson.NotJson.class)
+                .hasMessage("not JSON");
     }
 
     /** Nobody knows of the first whether it is JSON to its end. */
     @Test
     void aTextOverALimitIsToldFromOneThatIsNoJson() {
-        refused(StrictJson.TooMuch.class, Bytes.ascii("[".repeat(StrictJson.MAX_DEPTH + 1)), 2000, Long.MAX_VALUE);
-        refused(StrictJson.TooMuch.class, Bytes.ascii("[0,0,0]"), 3, Long.MAX_VALUE);
-        refused(StrictJson.TooMuch.class, Bytes.ascii("[0,0,0]"), 4, 502);
+        tooMuch("has more than 1000 nested levels", "[".repeat(StrictJson.MAX_DEPTH + 1), 2000, Long.MAX_VALUE);
+        tooMuch("has more than 3 values", "[0,0,0]", 3, Long.MAX_VALUE);
+        tooMuch("has values that would take more than 502 bytes of memory", "[0,0,0]", 4, 502);
         for (String text : List.of("", "[0,0", "[0,0,]", "[0,0,0]x", "\ufeff[]")) {
-            refused(StrictJson.NotJson.class, text.getBytes(StandardCharsets.UTF_8), 4, 503);
+            noJson(text.getBytes(StandardCharsets.UTF_8));
         }
-        refused(StrictJson.NotJson.class, new byte[] {'"', (byte) 0xff, '"'}, 4, 503);
+        noJson(new byte[] {'"', (byte) 0xff, '"'});
     }
 
     /** So 1000 levels is the same for a text that is read and for a value that is written, whatever the innermost holds. */
@@ -291,6 +296,8 @@ class StrictJsonTest {
                     refused -> assertThat(refused.isTooLong()).isTrue());
         }
         assertThat(JsonText.utf8(new JsonPrimitive("a".repeat(1098)), 1100)).hasSize(1100);
+        assertThat(JsonText.ascii(many, 1101)).hasSize(1101);
+        assertThatThrownBy(() -> JsonText.ascii(many, 1100)).hasMessage("too long");
         // The length of a text is looked at before the text itself.
         assertThatThrownBy(() -> JsonText.utf8(new JsonPrimitive("a".repeat(1101) + "\ud800"), 1100)).hasMessage("too long");
         // Nothing is looked at that comes after the last byte that fits.

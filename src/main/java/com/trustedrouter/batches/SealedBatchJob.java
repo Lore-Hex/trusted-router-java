@@ -14,10 +14,14 @@ import java.time.Duration;
  * nothing more is sent for it after that. A result key of yours that it is waiting for runs until it returns.
  *
  * <p>The answer to a read is held in memory while it is checked, and that of a finished job has all its answers. It may
- * be as large as a quarter of the memory that this Java process may use, and 2 GiB at most. It may have 1,000,000
- * values in 1,000 nested levels, which by a cautious estimate take no more than half of that memory. An answer over one
- * of these limits ends the call with {@link SealedFormatException} and the reason {@code too_large}. If the process may
- * use less than 8 GiB, more memory ({@code -Xmx}) can help. Where you expect large answers, make smaller batches.
+ * be as large as an eighth of the memory that this Java process may use, and 2 GiB at most. It may have 1,000,000
+ * values in 1,000 nested levels, and by a cautious estimate those may take a quarter of that memory. An answer over one
+ * of these limits ends the call with {@link SealedFormatException} and the reason {@code too_large}. More memory ({@code
+ * -Xmx}) raises the size, up to 2 GiB with 16 GiB of memory, and what the values may take, but neither their number nor
+ * their levels. Where you expect large answers, make smaller batches.
+ *
+ * <p>The limits leave room for the library's own work on one read. What your program holds at that time, such as many
+ * results at once or the answers to other reads, comes on top.
  */
 public final class SealedBatchJob {
     static final Duration READ_TIMEOUT = Duration.ofSeconds(60);
@@ -95,9 +99,9 @@ public final class SealedBatchJob {
     /**
      * Reads the job until it has ended, and gives that status. ({@code Object} has the name {@code wait}.)
      * A job that ended as {@code expired} or {@code failed} is given like one that {@code completed}: what
-     * became of each request is in its answer. Between reads the call pauses as the server suggests, for
-     * at most 60 seconds at a time. For a job made with {@code replaces}, the batch that it replaces is read
-     * as well.
+     * became of each request is in its answer. Between reads the call pauses, a little longer each time and up
+     * to 60 seconds, or for longer when the server asks for that. A pause that would end after the time is not
+     * made: the call ends then. For a job made with {@code replaces}, the batch that it replaces is read as well.
      *
      * <p>A Pool order runs for at most its {@code finish_within} and 25 hours, counted from the create. The
      * summary normally comes right after the order's end, and later if the gateway was interrupted. When
@@ -143,11 +147,13 @@ public final class SealedBatchJob {
 
     /**
      * Checks, without the network, the answer to a read of the finished job that you saved as it came: the
-     * signed summary, one answer for every request, and each answer's signature. Nothing is opened.
+     * signed summary, one answer for every request, and each answer's signature. Nothing is opened. A saved
+     * answer has the limits of any other.
      *
      * @param saved the answer's bytes
      * @return the signed summary
-     * @throws SealedFormatException when the bytes do not have their form, or a check refuses them
+     * @throws SealedFormatException when the bytes do not have their form or are over a limit, or a check
+     *     refuses them
      * @throws SealedJobFileException when the job file cannot be read, or does not hold this batch any more
      * @throws IOException only as one of the kinds above
      */

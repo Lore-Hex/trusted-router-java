@@ -29,6 +29,8 @@ final class JobReader {
     private static final long LONGEST_PAUSE = 30_000;
     private static final long FIRST_WAIT = 2_000;
     private static final long LONGEST_WAIT = 60_000;
+    /** Three numbers have less. Something longer under their name is not kept, since another answer can be read beside it. */
+    private static final int MAX_COUNTS_BYTES = 4096;
     /** Another instance, or a later moment, can answer better than these. */
     private static final List<Integer> AGAIN = List.of(429, 502, 503, 504);
 
@@ -56,9 +58,38 @@ final class JobReader {
         }
     }
 
-    private record Answer(Reply reply, JsonElement document) {
+    /** An answer to a read, and the server's hint for the next one. The bytes that it came in are not held any more. */
+    private record Answer(JsonElement document, Double retryAfter) {
         @Override
-        public String toString() { return "Answer[" + reply.status() + ']'; }
+        public String toString() { return "Answer[]"; }
+    }
+
+    /**
+     * How a job stands after a read of its own: what is told of the answer, and the job file as it is by then. The answer
+     * itself can be large, and it is gone before that of another batch is read.
+     */
+    private static final class Standing {
+        private JobFile job;
+        private String status;
+        private JsonElement counts;
+        private SealedBatchSummary summary;
+        private boolean receiptVerified;
+        private Double retryAfter;
+
+        private Standing(JobFile job) {
+            this.job = job;
+        }
+    }
+
+    /** What a wait goes on with after one read: how the job has ended, or, without that, the job file for the next read. */
+    private static final class Waited {
+        private final JobFile job;
+        private final SealedBatchStatus ended;
+
+        private Waited(JobFile job, SealedBatchStatus ended) {
+            this.job = job;
+            this.ended = ended;
+        }
     }
 
     private final Machine machine;
@@ -69,6 +100,16 @@ final class JobReader {
         this.machine = machine;
         this.gateway = gateway;
         this.folder = folder;
+    }
+
+    /** An answer to a read, live or saved, within the limits of one. */
+    private JsonElement read(byte[] body, String what) throws SealedFormatException {
+        return ApiAnswers.read(body, gateway.readLimit(), gateway.readMemory(), what);
+    }
+
+    /** The same for a reply, or null for one that is no 200. Nobody holds its bytes after this. */
+    private JsonElement read(Reply reply) throws SealedFormatException {
+        return reply.status() == 200 ? read(reply.body(), "read answer") : null;
     }
 
     // --- what an answer proves ------------------------------------------------------------------------------------
@@ -102,16 +143,14 @@ final class JobReader {
      * looked at, which says nothing about what it proves: for that alone this throws a {@link SealedFormatException}.
      */
     Proof proofOf(BatchView view) throws IOException {
-        Reply reply = gateway.read(view);
-        if (reply.status() != 200) { return null; }
         JsonElement document;
         try {
-            document = ApiAnswers.read(reply.body(), gateway.readLimit(), "read answer");
+            document = read(gateway.read(view));
         } catch (SealedFormatException refused) {
             if (refused.getReason().equals(ApiAnswers.TOO_LARGE)) { throw refused; }
             return null;
         }
-        return proofIn(document, view);
+        return document == null ? null : proofIn(document, view);
     }
 
     /** The job is accepted when anything in the read is signed for it. */
@@ -163,9 +202,8 @@ final class JobReader {
         long pause = FIRST_PAUSE;
         while (true) {
             Reply reply = gateway.read(job.view);
-            if (reply.status() == 200) {
-                return new Answer(reply, ApiAnswers.read(reply.body(), gateway.readLimit(), "read answer"));
-            }
+            JsonElement document = read(reply);
+            if (document != null) { return new Answer(document, reply.retryAfter()); }
             if (reply.isAnswer() && !AGAIN.contains(reply.status())) { throw gone(reply, job); }
             if (!time.allowsAfter(CallTime.pause(reply.retryAfter(), pause))) {
                 throw ended("the read gave no usable answer, and no further one fits in the time allowed: "
@@ -179,34 +217,49 @@ final class JobReader {
 
     /** One read of the job, and one of the batch that it replaces. The job file says afterwards what was proven. */
     SealedBatchStatus refresh(JobPlace place, JobFile held, CallTime time, History history) throws IOException {
-        JobFile job = held;
+        Standing own = new Standing(held);
         try {
-            Answer answer = readAnswering(job, time);
-            JsonElement document = answer.document;
-            SealedBatchSummary summary = null;
-            boolean receiptVerified = false;
-            if (document instanceof JsonObject read && read.has("final")) {
-                try {
-                    summary = FinishedJob.checkSummary(ApiAnswers.summary(document), job.view).summary;
-                } catch (SealedFormatException refused) {
-                    job = acceptProven(place, job, document);
-                    throw refused;
-                }
-                job = folder.accept(place, job, null);
-            } else {
-                Proof found = proofIn(document, job.view);
-                receiptVerified = found != null && found.receipt != null;
-                if (found != null) { job = folder.accept(place, job, found.receipt); }
-            }
-            ReplacedBatch replaced = history.original == null ? null : replacedReport(place, history);
-            String status = summary == null ? Json.text(Json.member(document, "status")) : summary.getStatus().toString();
-            return new SealedBatchStatus(job.view.batchId, job.state, status,
-                    Json.present(Json.member(document, "request_counts")), summary, receiptVerified, replaced, answer.reply.retryAfter());
+            readOwn(place, own, time);
         } catch (SealedBatchReadException | SealedFormatException unusable) {
             if (history.original == null) { throw unusable; }
             // The job has no usable answer of its own. What is known of the batch that it replaces is
             // reported all the same.
-            throw withReplaced(unusable, replacedReport(place, history), job.state);
+            throw withReplaced(unusable, replacedReport(place, history), own.job.state);
+        }
+        ReplacedBatch replaced = history.original == null ? null : replacedReport(place, history);
+        return new SealedBatchStatus(own.job.view.batchId, own.job.state, own.status, own.counts, own.summary,
+                own.receiptVerified, replaced, own.retryAfter);
+    }
+
+    /** The job's own read. The job file says what it proved also when this ends with an error. */
+    private void readOwn(JobPlace place, Standing own, CallTime time) throws IOException {
+        Answer answer = readAnswering(own.job, time);
+        JsonElement document = answer.document;
+        if (document instanceof JsonObject read && read.has("final")) {
+            try {
+                own.summary = FinishedJob.checkSummary(ApiAnswers.summary(document), own.job.view).summary;
+            } catch (SealedFormatException refused) {
+                own.job = acceptProven(place, own.job, document);
+                throw refused;
+            }
+            own.job = folder.accept(place, own.job, null);
+        } else {
+            Proof found = proofIn(document, own.job.view);
+            own.receiptVerified = found != null && found.receipt != null;
+            if (found != null) { own.job = folder.accept(place, own.job, found.receipt); }
+        }
+        own.status = own.summary == null ? Json.text(Json.member(document, "status")) : own.summary.getStatus().toString();
+        own.counts = countsOf(document);
+        own.retryAfter = answer.retryAfter;
+    }
+
+    private static JsonElement countsOf(JsonElement document) {
+        JsonElement counts = Json.present(Json.member(document, "request_counts"));
+        try {
+            JsonText.ascii(counts, MAX_COUNTS_BYTES);
+            return counts;
+        } catch (JsonText.Refused tooLong) {
+            return null;
         }
     }
 
@@ -273,24 +326,30 @@ final class JobReader {
     /** Reads until the job has ended, by one deadline for the whole call. The first read is always made. */
     SealedBatchStatus awaitEnd(JobPlace place, String batchId, CallTime time, History history) throws IOException {
         long pause = FIRST_WAIT;
-        JobFile job = folder.files.read(place, batchId);
-        while (true) {
-            SealedBatchStatus status = refresh(place, job, time, history);
-            if (status.isEnded()) { return status; }
-            boolean inTime = time.allowsAfter(CallTime.pause(status.getRetryAfterSeconds(), pause));
+        Waited waited = new Waited(folder.files.read(place, batchId), null);
+        while (waited.ended == null) {
+            waited = readAndPause(place, waited.job, time, history, pause);
             pause = Math.min(pause * 3 / 2, LONGEST_WAIT);
-            if (inTime) {
-                // The file is read again for each read, and that takes time too.
-                job = folder.files.read(place, batchId);
-                inTime = !time.isOver();
-            }
-            if (!inTime) {
-                SealedBatchReadException error = ended("the job had not ended, and no further read fits in the time allowed "
-                        + "(its status was " + Codes.named(status.getStatus()) + ", as the gateway said it; not signed)",
-                        "timeout", Outcome.TIMEOUT, 0);
-                throw status.getReplaced() == null ? error : withReplaced(error, status.getReplaced(), status.getState());
-            }
         }
+        return waited.ended;
+    }
+
+    /** One read of a wait, and the pause before the next one. A status that is no end is gone before that comes. */
+    private Waited readAndPause(JobPlace place, JobFile job, CallTime time, History history, long pause) throws IOException {
+        SealedBatchStatus status = refresh(place, job, time, history);
+        if (status.isEnded()) { return new Waited(job, status); }
+        JobFile next = null;
+        if (time.allowsAfter(CallTime.pause(status.getRetryAfterSeconds(), pause))) {
+            // The file is read again for each read, and that takes time too.
+            next = folder.files.read(place, job.view.batchId);
+        }
+        if (next == null || time.isOver()) {
+            SealedBatchReadException error = ended("the job had not ended, and no further read fits in the time allowed "
+                    + "(its status was " + Codes.named(status.getStatus()) + ", as the gateway said it; not signed)",
+                    "timeout", Outcome.TIMEOUT, 0);
+            throw status.getReplaced() == null ? error : withReplaced(error, status.getReplaced(), status.getState());
+        }
+        return new Waited(next, null);
     }
 
     // --- the results -------------------------------------------------------------------------------------------------
@@ -343,7 +402,7 @@ final class JobReader {
         }
         machine.requireRunning();
         // The caller gets the text whatever comes of this, and it is held more than once by then. Its values come on top.
-        StrictJson.Document read = StrictJson.read(plaintext, Integer.MAX_VALUE, StrictJson.MAX_MEMORY - plaintext.length);
+        StrictJson.Document read = StrictJson.read(plaintext, Integer.MAX_VALUE, gateway.readMemory() - plaintext.length);
         JsonElement item = read == null ? null : read.value;
         return new SealedBatchResult((int) answer.index, Json.text(Json.member(item, "custom_id")),
                 Json.object(Json.member(item, "response")), Json.object(Json.member(item, "error")), answer.run, plaintext);
@@ -354,7 +413,7 @@ final class JobReader {
      * so a job whose result key is elsewhere verifies too.
      */
     SealedBatchSummary verify(JobPlace place, String batchId, byte[] saved) throws IOException {
-        ApiAnswers.FinishedRead read = ApiAnswers.finished(ApiAnswers.read(saved, Integer.MAX_VALUE, "saved answer"));
-        return FinishedJob.check(read, folder.files.read(place, batchId).view).summary;
+        ApiAnswers.FinishedRead answer = ApiAnswers.finished(read(saved, "saved answer"));
+        return FinishedJob.check(answer, folder.files.read(place, batchId).view).summary;
     }
 }

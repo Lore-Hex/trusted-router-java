@@ -9,8 +9,12 @@ import java.util.Map;
 /** The gateway of a client, on the client's own connections. */
 final class LiveGateway implements Gateway {
     static final String BATCHES = "/api/beta/batches";
-    /** A read is held in memory several times over while it is checked: as bytes, as text and decoded. */
-    private static final int READ_LIMIT = (int) Math.min(Runtime.getRuntime().maxMemory() / 4, Integer.MAX_VALUE - 64);
+    /**
+     * An eighth of the memory that this process may use. A read is there more than once until it has been checked: as it
+     * comes and as one array, then as that array and as its values, then as its values and as the bytes of its answers.
+     * With the quarter that the values may take ({@link StrictJson#MAX_MEMORY}), a call holds less than three quarters.
+     */
+    private static final int READ_LIMIT = (int) Math.min(Runtime.getRuntime().maxMemory() / 8, Integer.MAX_VALUE - 64);
 
     private final SingleSender sender;
 
@@ -26,6 +30,11 @@ final class LiveGateway implements Gateway {
     @Override
     public int readLimit() {
         return READ_LIMIT;
+    }
+
+    @Override
+    public long readMemory() {
+        return StrictJson.MAX_MEMORY;
     }
 
     @Override

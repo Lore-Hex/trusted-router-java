@@ -197,6 +197,8 @@ com/trustedrouter/internal/batches/JobPlace.class
 com/trustedrouter/internal/batches/JobReader$Answer.class
 com/trustedrouter/internal/batches/JobReader$History.class
 com/trustedrouter/internal/batches/JobReader$Proof.class
+com/trustedrouter/internal/batches/JobReader$Standing.class
+com/trustedrouter/internal/batches/JobReader$Waited.class
 com/trustedrouter/internal/batches/JobReader.class
 com/trustedrouter/internal/batches/Json.class
 com/trustedrouter/internal/batches/JsonText$Open.class

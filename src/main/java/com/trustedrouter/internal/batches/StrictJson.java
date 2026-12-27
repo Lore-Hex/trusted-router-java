@@ -32,8 +32,8 @@ final class StrictJson {
      * for each run that its summary names.
      */
     static final int MAX_VALUES = 1_000_000;
-    /** How many bytes of memory the values of a text may take, by the estimate below: half of what the process may use. */
-    static final long MAX_MEMORY = Runtime.getRuntime().maxMemory() / 2;
+    /** How many bytes of memory the values of a text may take, by the estimate below: a quarter of what the process may use. */
+    static final long MAX_MEMORY = Runtime.getRuntime().maxMemory() / 4;
     /**
      * What Gson and the JDK take at most, in bytes: for any value, more for one that holds others, and for a member
      * with its name. A value in a list can be spelled with two bytes, so this is what bounds it, and not the length of
@@ -74,15 +74,24 @@ final class StrictJson {
         private static final long serialVersionUID = 1L;
 
         private NotJson() {
-            super("not JSON", null, false, false);
+            this("not JSON");
+        }
+
+        private NotJson(String message) {
+            super(message, null, false, false);
         }
     }
 
     /** The text is over a limit of this reader, which has not looked at all of it. */
     static final class TooMuch extends NotJson {
         private static final long serialVersionUID = 1L;
+        /** Serialized limit: what the text has too much of, as the rest of a sentence about it. */
+        final String limit;
 
-        private TooMuch() {}
+        private TooMuch(String limit) {
+            super(limit);
+            this.limit = limit;
+        }
     }
 
     private static final class Open {
@@ -153,7 +162,7 @@ final class StrictJson {
     /** Counts what is about to be made. */
     private void take(long bytes) throws TooMuch {
         memory += bytes;
-        if (memory > maxMemory) { throw new TooMuch(); }
+        if (memory > maxMemory) { throw new TooMuch("has values that would take more than " + maxMemory + " bytes of memory"); }
     }
 
     private JsonElement document() throws NotJson {
@@ -217,12 +226,12 @@ final class StrictJson {
     /** A value that has no other inside it, or a container that has just been opened. */
     private JsonElement value() throws NotJson {
         if (at >= raw.length) { throw new NotJson(); }
-        if (++values > maxValues) { throw new TooMuch(); }
+        if (++values > maxValues) { throw new TooMuch("has more than " + maxValues + " values"); }
         take(VALUE);
         byte first = raw[at];
         JsonElement value;
         if (first == '{' || first == '[') {
-            if (open.size() >= MAX_DEPTH) { throw new TooMuch(); }
+            if (open.size() >= MAX_DEPTH) { throw new TooMuch("has more than " + MAX_DEPTH + " nested levels"); }
             take(CONTAINER);
             at++;
             value = first == '{' ? new JsonObject() : new JsonArray();

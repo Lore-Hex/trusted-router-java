@@ -106,16 +106,10 @@ final class Ending extends Disk {
     }
 
     private Gateway around(Gateway own) {
-        return new Gateway() {
-            @Override
-            public String apiKey() { return own.apiKey(); }
-
-            @Override
-            public int readLimit() { return own.readLimit(); }
-
+        return new AnotherGateway(own) {
             @Override
             public Reply sealingKey() throws IOException {
-                Reply reply = own.sealingKey();
+                Reply reply = super.sealingKey();
                 step("with the key's answer");
                 return reply;
             }
@@ -123,14 +117,14 @@ final class Ending extends Disk {
             @Override
             public Reply create(byte[] body) throws IOException {
                 step("before the create");
-                Reply reply = own.create(body);
+                Reply reply = super.create(body);
                 step("with the create's answer");
                 return reply;
             }
 
             @Override
             public Reply read(BatchView view) throws IOException {
-                Reply reply = own.read(view);
+                Reply reply = super.read(view);
                 step("with the read's answer");
                 return reply;
             }

@@ -47,6 +47,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -79,10 +80,11 @@ class JobReadsTest {
         return error;
     }
 
-    private static void check(int number, String reason, ThrowingCallable call) {
+    private static SealedCheckException check(int number, String reason, ThrowingCallable call) {
         SealedBatchException error = refused(reason, call);
         assertThat(error).isInstanceOf(SealedCheckException.class);
         assertThat(((SealedCheckException) error).getCheck()).isEqualTo(number);
+        return (SealedCheckException) error;
     }
 
     private static List<SealedBatchResult> all(SealedBatchResults results) throws IOException {
@@ -231,6 +233,19 @@ class JobReadsTest {
     }
 
     @Test
+    void aSummaryOverItsLimitFailsItsFirstCheck() throws Exception {
+        World.Given given = world.accepted();
+        JsonObject summary = gateway.summaryOf(given.batch());
+        JsonObject kept = Vectors.parse("{\"run\":\"9-1\"}");
+        kept.addProperty("items", FormatRulesTest.items(Schema.MAX_SUMMARY_BYTES));
+        JsonArray all = new JsonArray();
+        all.add(kept);
+        summary.add("kept", all);
+        answersWith(finished(given.batch(), summary, gateway.answersOf(given.batch())));
+        assertThat(check(1, "summary_spelling", given.job()::refresh).getDetail()).isEqualTo("too_large");
+    }
+
+    @Test
     void nothingIsEvidenceInAnAnswerThatDoesNotSayThatItIsSealed() throws Exception {
         World.Given given = world.sealed();
         JsonObject read = running(given.batch());
@@ -261,19 +276,20 @@ class JobReadsTest {
         refused("too_large", "read answer exceeds 100 bytes", "", () -> given.job().refresh());
         gateway.readAnswers.add(always(Reply.answer(200, null, new byte[101])));
         refused("too_large", "read answer exceeds 100 bytes", "", () -> given.job().results());
-        String more = " answer has more values, or more levels of them, than are read here";
-        for (Limit limit : List.of(Limit.LEVELS, Limit.VALUES)) {
+        for (Limit limit : Limit.values()) {
             for (boolean over : new boolean[] {false, true, true}) {
                 gateway.readAnswers.add((body, view) -> gateway.atLimit(limit, over, running(given.batch())));
             }
             assertThat(given.job().refresh().isReceiptVerified()).as(limit.name()).isTrue();
-            refused("too_large", more, "", () -> given.job().refresh());
-            refused("too_large", more, "", () -> given.job().results());
+            for (ThrowingCallable call : List.<ThrowingCallable>of(given.job()::refresh, given.job()::results)) {
+                String message = refused("too_large", call).getMessage();
+                assertThat(message).endsWith("read" + gateway.told(limit));
+            }
+            byte[] most = gateway.atLimit(limit, false, gateway.finished(given.batch())).body();
+            assertThat(given.job().verify(most).getCount()).isEqualTo(3);
             byte[] saved = gateway.atLimit(limit, true, gateway.finished(given.batch())).body();
-            refused("too_large", more, "", () -> given.job().verify(saved));
+            assertThat(refused("too_large", () -> given.job().verify(saved))).hasMessageEndingWith("saved" + gateway.told(limit));
         }
-        gateway.readAnswers.add((body, view) -> Reply.answer(200, null, StrictJsonTest.overTheMemory()));
-        refused("too_large", more, "", () -> given.job().refresh());
     }
 
     // --- the gateway says no --------------------------------------------------------------------------------------------
@@ -448,23 +464,40 @@ class JobReadsTest {
         assertThat(gateway.asked).hasSize(1);
     }
 
-    /** It comes with the answer to the read, so only the check of the signatures can see it. */
+    /** It comes once the answer to the read is here, so only the check of the signatures can see it. */
     @Test
     void anInterruptEndsTheCheckOfTheSignatures() throws Exception {
         World.Given given = world.accepted();
-        JsonObject finished = gateway.finished(given.batch());
-        JsonObject ofAnother = finished.deepCopy();
-        ofAnother.getAsJsonObject("final").addProperty("completed", 2);
-        for (JsonObject read : List.of(finished, ofAnother)) {
-            gateway.readAnswers.add((body, view) -> {
-                Thread.currentThread().interrupt();
-                return reply(200, read);
-            });
-        }
+        StandInGateway.Job batch = given.batch();
+        gateway.onAnswerHere = () -> Thread.currentThread().interrupt();
+        // The first answer is not genuine, and nobody finds that out any more.
+        JsonArray answers = gateway.answersOf(batch);
+        answers.set(0, StandInGateway.answerOf(batch, 0, other, "", "{}", batch.view.parsed.resultPublic));
+        answersWith(finished(batch, gateway.summaryOf(batch), answers));
         cancelled(given.job()::results);
-        // Its summary is not genuine, so each answer is looked at for what it proves.
+        // The summary is not genuine, so each answer is looked at for what it proves.
+        answersWith(finished(batch, gateway.summaryOf(batch, other, Holder.AS_IT_IS), gateway.answersOf(batch)));
         cancelled(given.job()::refresh);
         assertThat(gateway.asked).hasSize(2);
+    }
+
+    /** With many answers that check takes a minute or more, so a call can be ended before each of them. */
+    @Test
+    void theCheckOfTheSignaturesGoesOnFromOneAnswerToTheNext() throws Exception {
+        StandInGateway.Job batch = world.accepted().batch();
+        JsonArray answers = gateway.answersOf(batch);
+        answers.set(1, StandInGateway.answerOf(batch, 1, other, "", "{}", batch.view.parsed.resultPublic));
+        ApiAnswers.FinishedRead read = ApiAnswers.finished(finished(batch, gateway.summaryOf(batch), answers));
+        AtomicInteger begun = new AtomicInteger();
+        IOException ended = new IOException("unit");
+        assertThatThrownBy(() -> FinishedJob.check(read, batch.view, () -> {
+            if (begun.incrementAndGet() == 2) { throw ended; }
+        })).isSameAs(ended);
+        begun.set(0);
+        SealedCheckException error = check(3, "answer_signature",
+                () -> FinishedJob.check(read, batch.view, begun::incrementAndGet));
+        assertThat(error.getIndex()).isEqualTo(1);
+        assertThat(begun).hasValue(2);
     }
 
     @Test
@@ -662,17 +695,28 @@ class JobReadsTest {
         }
     }
 
-    /**
-     * The values of the first answer would take a little less than half of the memory, but not together with its text.
-     * Those of the second would take more than all of it.
-     */
+    /** Three numbers have less. Of anything longer nothing is held while the answer to another read comes. */
+    @Test
+    void theCountsAreGivenUpTo4KiB() throws Exception {
+        World.Given given = world.accepted();
+        for (int length : new int[] {4096, 4097}) {
+            JsonObject read = running(given.batch());
+            read.addProperty("request_counts", "x".repeat(length - 2)); // and its quotation marks
+            answersWith(read);
+            assertThat(given.job().refresh().getRequestCounts()).isEqualTo(length > 4096 ? null : read.get("request_counts"));
+        }
+        JsonObject read = running(given.batch());
+        read.remove("request_counts");
+        answersWith(read);
+        assertThat(given.job().refresh().getRequestCounts()).isNull();
+    }
+
+    /** The memory is for the text of an answer and for its values together. */
     @Test
     void anAnswerWhoseValuesWouldTakeTooMuchMemoryIsGivenAsItsTextAlone() throws Exception {
-        long memory = Runtime.getRuntime().maxMemory();
         List<String> texts = new ArrayList<>();
-        // A zero in a list has two bytes of the text. It counts as 101, and really takes 84 or more.
-        for (long zeros : new long[] {memory / 2 / 102, memory / 80}) {
-            texts.add("{\"custom_id\":\"many\",\"response\":{\"all\":[" + "0,".repeat(Math.toIntExact(zeros)) + "0]}}");
+        for (int zeros : new int[] {1_000, 100_000}) {
+            texts.add("{\"custom_id\":\"many\",\"response\":{\"all\":[" + "0,".repeat(zeros) + "0]}}");
         }
         texts.add("{\"custom_id\":\"few\"}");
         World.Given given = world.accepted(world.sealed("many.json", List.of("{}", "{}", "{}"), null, null, null), true);
@@ -681,16 +725,21 @@ class JobReadsTest {
             answers.add(StandInGateway.answerOf(given.batch(), answers.size(), given.batch().by, "", text,
                     given.batch().view.parsed.resultPublic));
         }
-        answersWith(finished(given.batch(), gateway.summaryOf(given.batch()), answers));
-        SealedBatchResults results = given.job().results();
-        for (String text : texts.subList(0, 2)) {
-            SealedBatchResult many = results.read();
-            assertThat(Arrays.equals(many.getPlaintext(), utf8(text))).isTrue();
-            assertThat(many.getCustomId()).isNull();
-            assertThat(many.getResponse()).isNull();
+        long most = StandInGateway.memoryOf(Vectors.parse(texts.get(0))) + texts.get(0).length();
+        for (long memory : new long[] {most, most - 1}) {
+            gateway.usualLimits();
+            answersWith(finished(given.batch(), gateway.summaryOf(given.batch()), answers));
+            SealedBatchResults results = given.job().results();
+            gateway.readMemory = memory;
+            for (String text : texts) {
+                SealedBatchResult result = results.read();
+                assertThat(Arrays.equals(result.getPlaintext(), utf8(text))).isTrue();
+                boolean fits = text.equals(texts.get(2)) || (text.equals(texts.get(0)) && memory == most);
+                assertThat(result.getCustomId() != null).as(result + " in " + memory).isEqualTo(fits);
+                assertThat(result.getResponse() != null).isEqualTo(fits && text.contains("response"));
+            }
+            assertThat(results.read()).isNull();
         }
-        assertThat(results.read().getCustomId()).isEqualTo("few");
-        assertThat(results.read()).isNull();
     }
 
     @Test
@@ -1171,7 +1220,7 @@ class JobReadsTest {
             assertThat(error.getReplaced().isAnswerTooLarge()).isTrue();
             assertThat(error).hasMessageEndingWith("make smaller batches.");
             assertThat(error.getMessage()).doesNotContain("Nothing that its epoch signed");
-            gateway.readLimit = 1 << 26;
+            gateway.usualLimits();
             gateway.readAnswers.addAll(List.of(own,
                     (body, view) -> gateway.atLimit(limit, false, running(first.batch()))));
             ReplacedBatch read = given.job().refresh().getReplaced();
