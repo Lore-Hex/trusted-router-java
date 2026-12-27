@@ -15,7 +15,8 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 # cmd.exe, which runs gradlew.bat, takes a command line of 8,191 characters at most.
 MAX_NAMES = 6000
-
+# The groups that a run can ask for.
+GROUPS = ('boundary', 'batches')
 
 
 def _newline_native(pattern: str, source: bytes) -> bytes:
@@ -51,6 +52,20 @@ def failed_test(work, test):
 def passed_test(work, test):
     cases = reported(work, test)
     return bool(cases) and all(case.find(word) is None for case in cases for word in ('failure', 'error', 'skipped'))
+
+
+def group_of(item):
+    return item.get('group', 'boundary')
+
+
+def misnamed(mutations):
+    """What is wrong with the names in the complete list, or None. No run would have a row of any other group in it."""
+    ids = [item['id'] for item in mutations]
+    twice = sorted({name for name in ids if ids.count(name) > 1})
+    if twice:
+        return f'more than one mutation has this id: {", ".join(twice)}'
+    others = [f"{item['id']} ({group_of(item)})" for item in mutations if group_of(item) not in GROUPS]
+    return f'no run asks for the group of these mutations: {", ".join(others)}' if others else None
 
 
 def task_of(item):
@@ -93,7 +108,7 @@ def side_by_side(args, number, of):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--only', help='Run one mutation id (baseline still required)')
-    parser.add_argument('--group', help='Run the mutations of one group only: boundary, or batches')
+    parser.add_argument('--group', choices=GROUPS, help='Run the mutations of one group only')
     parser.add_argument('--shard', default='1/1', help='Run the Kth of N parts of the list, given as K/N')
     parser.add_argument('--jobs', type=int, default=1, help='Run in this many isolated copies side by side')
     args = parser.parse_args()
@@ -101,11 +116,16 @@ def main():
     number, of = (int(part) for part in shard.groups()) if shard else (0, 0)
     if not 1 <= number <= of or args.jobs < 1 or (args.only and args.jobs > 1):
         parser.error('--shard takes K/N with K from 1 to N, and --jobs a number from 1, without --only')
+    mutations = json.loads((ROOT / 'scripts/mutations.json').read_text())
+    # Before any is chosen: a row whose group is misspelled would be left out of every run, and nobody would see it.
+    wrong = misnamed(mutations)
+    if wrong:
+        print(f'ERROR: {wrong}', flush=True)
+        return 1
     if args.jobs > 1:
         return side_by_side(args, number, of)
-    mutations = json.loads((ROOT / 'scripts/mutations.json').read_text())
     if args.group:
-        mutations = [item for item in mutations if item.get('group', 'boundary') == args.group]
+        mutations = [item for item in mutations if group_of(item) == args.group]
     if args.only:
         mutations = [item for item in mutations if item['id'] == args.only]
         if not mutations:

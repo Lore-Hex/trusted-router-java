@@ -247,6 +247,7 @@ class JobSizeTest {
         for (JobFile.Limits limits : List.of(new JobFile.Limits(6 << 20, FAR), new JobFile.Limits(FAR, 6 << 20))) {
             JobFiles files = new JobFiles(Disk.SYSTEM, limits);
             long before = thread.getCurrentThreadAllocatedBytes();
+            assertThat(before).as("without the counter, which is -1 then, nothing would be seen").isPositive();
             boolean everywhere = limits.memory() == FAR;
             SealedBatchException error = refused(everywhere ? "job_file_invalid" : "too_large",
                     () -> files.ofNew(JobPlace.of(world.file("new.json")), named));

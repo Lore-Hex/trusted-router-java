@@ -83,7 +83,7 @@ class CreateBodyTest {
 
     @Test
     void oneByteOverTenMebibytesIsRefusedWithTheNumberThatFits() throws Exception {
-        int max = CreateBody.MAX_BYTES;
+        int max = 10_485_760;
         byte[] item = new byte[17];
         int remaining = max - write(header("/a", "a", 2, null), item, item).length();
         String model = "a".repeat(1 + remaining % 4);
@@ -121,7 +121,7 @@ class CreateBodyTest {
     @Test
     void aBodyIsRefusedForOneRuleAtATime() throws Exception {
         assertThat(Vectors.bodyOf(changed(v -> { })).requests).hasSize(3);
-        byte[] spaced = Arrays.copyOf(changed(v -> { }), CreateBody.MAX_BYTES);
+        byte[] spaced = Arrays.copyOf(changed(v -> { }), 10_485_760);
         Arrays.fill(spaced, changed(v -> { }).length, spaced.length, (byte) ' ');
         assertThat(Vectors.bodyOf(spaced).requests).hasSize(3);
         refused("create_too_large", () -> Vectors.bodyOf(Arrays.copyOf(spaced, spaced.length + 1)));

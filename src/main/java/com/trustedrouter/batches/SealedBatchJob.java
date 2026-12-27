@@ -23,10 +23,12 @@ import java.time.Duration;
  * <p>A job file that is opened may take a sixteenth of that memory with its values, by the same estimate. Nearly all of
  * them are your names for the requests. {@link SealedJobFileException} with the reason {@code too_large} says that it takes
  * more, and nothing else about the file: keep it, and open it in a process with more memory. In every process it may be 64
- * MiB long, with 8 KiB of that left for what becomes of the batch, and a longer one is {@code job_file_invalid}.
+ * MiB long. As long as the batch has no receipt, 8 KiB of that have to be left for what becomes of it. A longer file is
+ * {@code job_file_invalid}.
  *
- * <p>The limits leave room for the library's own work on one read. What your program holds at that time, such as many
- * results at once or the answers to other reads, comes on top.
+ * <p>The limits are meant for 128 MiB of memory or more. With less, a call can end in an {@link OutOfMemoryError}. They
+ * leave room for the library's own work on one read. What your program holds at that time, such as many results at once or
+ * the answers to other reads, comes on top.
  */
 public final class SealedBatchJob {
     static final Duration READ_TIMEOUT = Duration.ofSeconds(60);

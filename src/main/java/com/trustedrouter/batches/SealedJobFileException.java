@@ -4,7 +4,7 @@ package com.trustedrouter.batches;
  * A job file or its stored body that is not there, cannot be read, is not in its form, or does not hold
  * together (a seed that does not give its public key, among others). The reason {@code too_large} says nothing about the
  * file, neither that it is right nor that it is wrong: it takes more memory than it may in this process, which has not
- * looked at all of it.
+ * finished checking it.
  */
 public final class SealedJobFileException extends SealedBatchException {
     private static final long serialVersionUID = 1L;

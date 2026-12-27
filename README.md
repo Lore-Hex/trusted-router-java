@@ -554,6 +554,7 @@ succeeded each check tries one and, without it, refuses (`sigstore_root_unavaila
 
 Encrypted batches have these limits in this client:
 
+- **128 MiB of heap** at least (`-Xmx`). With less, a call can end in an `OutOfMemoryError`.
 - **X25519 only.** The answers and requests have no protection against a later quantum computer. The
   Python and Go clients can also use the X-Wing suite. A job file of theirs that holds the private seed
   of an X-Wing result key cannot be opened here at all, not even for the job's state
@@ -582,8 +583,8 @@ Encrypted batches have these limits in this client:
   stays far below. A new batch whose job file would take more is not written and not sent (`too_large`).
   For a job file that you open, that reason says nothing about the file, neither that it is right nor that
   it is wrong: keep it, and open it in a process with more heap (`-Xmx`). In every process a job file may
-  be 64 MiB long, with 8 KiB of that left for what becomes of the batch. A longer one is
-  `job_file_invalid`.
+  be 64 MiB long. As long as the batch has no receipt, 8 KiB of that have to be left for what becomes of
+  it. A longer file is `job_file_invalid`.
 - **1,000 nested levels of JSON** are written and read: `create` refuses a request that goes deeper
   before it sends anything, and an answer that does, or that is no JSON at all, is in `getPlaintext()`
   alone (`getCustomId()`, `getResponse()` and `getError()` are null). So is an answer that would take

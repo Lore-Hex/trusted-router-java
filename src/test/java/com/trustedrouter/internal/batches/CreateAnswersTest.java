@@ -261,14 +261,14 @@ class CreateAnswersTest {
         BatchRequest none = BatchRequest.of("a", Vectors.parse("{\"text\":\"\"}"));
         world.create(world.orders().requests(List.of(none)));
         // The base64 of a request grows by four bytes at a time, and the name of the model by one.
-        int left = CreateBody.MAX_BYTES - world.sent(0).length;
+        int left = 10_485_760 - world.sent(0).length;
         BatchRequest most = BatchRequest.of("a", Vectors.parse("{\"text\":\"" + "x".repeat(left / 4 * 3) + "\"}"));
         anotherWorld(1);
         refusesOnce();
         gateway.readAnswers.add(always(refuse(404, "not_found")));
         createEnded(world, Outcome.REFUSED, "sealing_key_expired", 409, "",
                 () -> world.create(world.orders().model(World.MODEL + "x".repeat(left % 4)).requests(List.of(most))));
-        assertThat(world.sent(0)).hasSize(CreateBody.MAX_BYTES);
+        assertThat(world.sent(0)).hasSize(10_485_760);
         assertThat(world.again().getState()).isEqualTo(SealedBatchState.ACCEPTED);
         sameBytes(2);
     }
@@ -713,7 +713,7 @@ class CreateAnswersTest {
         notSent(Files.readAllBytes(world.body("other.json")), "body_mismatch", "another batch's create; it is not sent");
         notSent(Vectors.utf8("{}"), "body_invalid", "not a sealed create");
         notSent(new byte[0], "body_invalid", "not a sealed create");
-        notSent(new byte[CreateBody.MAX_BYTES + 1], "body_invalid", "the stored body cannot be read");
+        notSent(new byte[10_485_761], "body_invalid", "the stored body cannot be read");
         JsonObject changed = Vectors.parse(Vectors.string(world.sent(0)));
         changed.getAsJsonObject("seal").addProperty("enc", Bytes.base64(new byte[32]));
         notSent(Holder.json(changed), "body_mismatch", "another batch's create; it is not sent");

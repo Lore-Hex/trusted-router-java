@@ -39,6 +39,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -317,5 +318,37 @@ class ClientBatchesTest {
             AsyncSealedBatchJob job = got(client(ForkJoinPool.commonPool()).async().batches().create(file));
             assertThat(got(job.getState())).isEqualTo(SealedBatchState.ACCEPTED);
         }
+    }
+
+    /**
+     * A cancel ends the call first and interrupts its thread after that, so a call can be over before the interrupt comes.
+     * This one is in code of the caller's until the cancel has returned, and nothing in it takes the interrupt.
+     */
+    @Test
+    void theInterruptOfACancelEndsWithItsCall() throws Exception {
+        CountDownLatch begun = new CountDownLatch(1);
+        AtomicBoolean returned = new AtomicBoolean();
+        AtomicBoolean inTheCall = new AtomicBoolean();
+        CompletableFuture<Boolean> left = new CompletableFuture<>();
+        AsyncBatches batches = client(call -> new Thread(() -> {
+            call.run();
+            left.complete(Thread.currentThread().isInterrupted());
+        }).start()).async().batches();
+        CompletableFuture<JsonObject> future = batches.createUnsealed(UnsealedBatch.builder().endpoint(World.ENDPOINT)
+                .model(World.MODEL).requests(() -> {
+                    begun.countDown();
+                    while (!returned.get()) { Thread.onSpinWait(); }
+                    inTheCall.set(Thread.currentThread().isInterrupted());
+                    throw new IllegalStateException("no requests");
+                }).build());
+        try {
+            assertThat(begun.await(20, TimeUnit.SECONDS)).isTrue();
+            assertThat(future.cancel(true)).isTrue();
+        } finally {
+            returned.set(true);
+        }
+        assertThat(got(left)).as("the interrupt is left on the thread of the call").isFalse();
+        assertThat(inTheCall).as("the interrupt was there during the call").isTrue();
+        assertThat(server.requests()).isEmpty();
     }
 }

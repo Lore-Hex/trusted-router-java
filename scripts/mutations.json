@@ -3123,6 +3123,14 @@
     "group": "batches"
   },
   {
+    "id": "create-body-ten-mebibytes",
+    "file": "src/main/java/com/trustedrouter/internal/batches/CreateBody.java",
+    "before": "MAX_BYTES = 10 * 1024 * 1024;",
+    "after": "MAX_BYTES = 10 * 1024 * 1024 + 4;",
+    "test": "com.trustedrouter.internal.batches.CreateBodyTest.oneByteOverTenMebibytesIsRefusedWithTheNumberThatFits",
+    "group": "batches"
+  },
+  {
     "id": "create-body-size-written",
     "file": "src/main/java/com/trustedrouter/internal/batches/CreateBody.java",
     "before": "if (out.size() + sizeOf(sealed.length, at) + END.length > MAX_BYTES)",
@@ -4703,7 +4711,7 @@
     "file": "src/main/java/com/trustedrouter/TrustedRouterAsyncClient.java",
     "before": "            if (interrupted) { Thread.interrupted(); }\n",
     "after": "",
-    "test": "com.trustedrouter.internal.batches.ClientBatchesTest.aCancelledFutureSendsNothingMoreAndItsThreadGoesOnAsItWas",
+    "test": "com.trustedrouter.internal.batches.ClientBatchesTest.theInterruptOfACancelEndsWithItsCall",
     "group": "batches"
   },
   {
@@ -5740,7 +5748,7 @@
     "id": "job-file-opened-memory",
     "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
     "before": "OPENED = new Limits(MAX_BYTES, StrictJson.MAX_MEMORY / 4)",
-    "after": "OPENED = new Limits(MAX_BYTES, StrictJson.MAX_MEMORY / 2)",
+    "after": "OPENED = new Limits(MAX_BYTES, StrictJson.MAX_MEMORY / 8)",
     "test": "com.trustedrouter.internal.batches.MachineTest.aJobFileMayTakeASixteenthOfTheHeap",
     "group": "batches"
   },
@@ -5813,7 +5821,7 @@
     "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
     "before": "ROOM = 8 * 1024;",
     "after": "ROOM = 4 * 1024;",
-    "test": "com.trustedrouter.internal.batches.JobSizeTest.theRoomIsMoreThanAnyOutcomeTakes",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theLengthOfANewJobFileLeavesRoomForTheOutcome",
     "group": "batches"
   },
   {
