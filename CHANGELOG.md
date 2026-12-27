@@ -8,12 +8,13 @@
   timeout that you set; ten seconds counts as not set.
 - `chatCompletions`, `responses`, `messages`, `fusion` and `synth` wait up to an hour for their answer, for each
   attempt. The gateway allows an answer an hour, and nothing of it arrives before it is complete. The limit was
-  two minutes, and ten for `synth`. A timeout that you give, to the call or to the client, counts as before
-  (`synth` still looks only at the call's). With an `OkHttpClient` that has a call timeout, the limit stays two
-  minutes. Streams and every other call keep their limits. The new
+  two minutes, and ten for a `FusionRequest`. A timeout that you give, to the call or to the client, counts as
+  before (a `FusionRequest` still looks only at the call's). With an `OkHttpClient` that has a call timeout, the
+  limit stays what it was. Streams and every other call keep their limits. The new
   `TrustedRouter.DEFAULT_ANSWER_TIMEOUT_MILLIS` is the hour.
-- `noTimeout()` means none: without an `OkHttpClient` of yours, OkHttp's ten seconds no longer hold.
-- `FusionRequest.getCallOptions()` gives the options as you gave them.
+- `noTimeout()` means none: OkHttp's ten seconds no longer hold with it, for streams either.
+- `ChatRequest.hasDefaultTimeout()` tells whether the timeout of a request is the ten minutes that
+  `FusionRequest.toChatRequest()` adds for a stream.
 
 ## 0.5.0
 

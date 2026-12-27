@@ -14,7 +14,6 @@ import java.util.Map;
 /** A Synth/Fusion panel request with judge and synthesizer fallback controls. */
 public final class FusionRequest {
     private final ChatRequest chatRequest;
-    private final CallOptions callOptions;
 
     private FusionRequest(Builder builder) {
         ChatRequest.Builder chat = ChatRequest.builder().model(builder.modelAlias);
@@ -29,13 +28,13 @@ public final class FusionRequest {
             chat.parameter(entry.getKey(), entry.getValue());
         }
         CallOptions options = builder.callOptions == null ? CallOptions.NONE : builder.callOptions;
-        if (!options.hasTimeoutOverride()) {
-            options = options.toBuilder()
+        if (options.hasTimeoutOverride()) {
+            chat.callOptions(options);
+        } else {
+            chat.defaultTimeout(options.toBuilder()
                     .timeout(Duration.ofMillis(TrustedRouter.DEFAULT_FUSION_TIMEOUT_MILLIS))
-                    .build();
+                    .build());
         }
-        chat.callOptions(options);
-        callOptions = builder.callOptions == null ? CallOptions.NONE : builder.callOptions;
         chatRequest = chat.build();
     }
 
@@ -51,13 +50,6 @@ public final class FusionRequest {
      * @return the to chat request
      */
     public ChatRequest toChatRequest() { return chatRequest; }
-    /**
-     * Returns the per-call options as they were given, without the timeout that
-     * {@link #toChatRequest()} adds for a stream.
-     *
-     * @return the call options
-     */
-    public CallOptions getCallOptions() { return callOptions; }
 
     /**
      * Represents builder.

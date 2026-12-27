@@ -109,10 +109,11 @@ public final class RequestFactory {
 
     /**
      * Shapes timeouts for this call: buffered requests get a single call
-     * timeout, and OkHttp's own ten seconds of silence do not end them early,
-     * since an answer is silent until it is complete; stream-opens get
-     * per-phase connect/read/write timeouts with the call timeout disabled so
-     * a long-lived stream is not killed.
+     * timeout, since an answer is silent until it is complete; stream-opens
+     * get per-phase connect/read/write timeouts with the call timeout disabled
+     * so a long-lived stream is not killed. OkHttp's own ten seconds of silence
+     * are never a limit; a read timeout that the caller's client was given is
+     * one for buffered requests, and for all without a timeout.
      *
      * @param options the options
      * @param streaming the streaming
@@ -120,10 +121,17 @@ public final class RequestFactory {
      */
     public OkHttpClient requestClient(CallOptions options, boolean streaming) {
         Long timeout = optionsTimeout(options);
-        if (timeout == null) {
+        boolean silenceUnset = client.readTimeoutMillis() == OKHTTP_READ_TIMEOUT_MILLIS;
+        if (timeout == null && !silenceUnset) {
             return client;
         }
         OkHttpClient.Builder builder = client.newBuilder();
+        if (silenceUnset) {
+            builder.readTimeout(0L, TimeUnit.MILLISECONDS);
+        }
+        if (timeout == null) {
+            return builder.build();
+        }
         if (streaming) {
             builder.connectTimeout(timeout.longValue(), TimeUnit.MILLISECONDS);
             builder.readTimeout(timeout.longValue(), TimeUnit.MILLISECONDS);
@@ -131,9 +139,6 @@ public final class RequestFactory {
             builder.callTimeout(0L, TimeUnit.MILLISECONDS);
         } else {
             builder.callTimeout(timeout.longValue(), TimeUnit.MILLISECONDS);
-            if (client.readTimeoutMillis() == OKHTTP_READ_TIMEOUT_MILLIS) {
-                builder.readTimeout(0L, TimeUnit.MILLISECONDS);
-            }
         }
         return builder.build();
     }

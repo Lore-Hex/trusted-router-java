@@ -764,13 +764,17 @@ use exponential backoff with jitter and honor numeric `Retry-After` values.
 ## Timeouts
 
 `chatCompletions`, `responses`, `messages`, `fusion` and `synth` are not streamed: nothing arrives before the
-answer is complete, and the gateway allows an answer an hour. So each attempt may take an hour. Every other
-call may take two minutes, and a stream may be silent for two minutes. For a long answer a stream is the better
-choice, since a connection that dies without a word is noticed sooner.
+answer is complete, and the gateway allows an answer an hour. So each attempt may take an hour. For a long
+answer a stream is the better choice, since a connection that dies without a word is noticed sooner: a stream
+may be silent for two minutes, or for ten when it is made from a `FusionRequest`. Other calls may take two
+minutes; those of encrypted batches have limits of their own.
 
-`TrustedRouterOptions.timeout(...)` sets the limit of every call, and `CallOptions.timeout(...)` that of one
-call. `synth` looks only at the call's. An `OkHttpClient` of your own keeps the read timeout that you set on
-it.
+`TrustedRouterOptions.timeout(...)` sets the limit for the client and `CallOptions.timeout(...)` that of one
+call. A `FusionRequest` looks only at the call's. `noTimeout()` is no limit.
+
+An `OkHttpClient` of your own keeps the read timeout that you set on it for every call that is not a stream;
+OkHttp's default of ten seconds counts as not set. If it has a call timeout, an answer may take two minutes
+instead of an hour (ten from a `FusionRequest`), unless you set a timeout as above.
 
 ## Domain failover
 

@@ -67,8 +67,6 @@ import okhttp3.ResponseBody;
 public final class TrustedRouterClient implements Closeable {
     private final TrustedRouterOptions options;
     private final Transport transport;
-    /** Whether a timeout was chosen for this client: in its options, or in its own OkHttp client. */
-    private final boolean callerSetsTimeout;
 
     /**
      * Creates a client using the supplied credentials or configuration.
@@ -88,8 +86,6 @@ public final class TrustedRouterClient implements Closeable {
         if (options == null) { throw new NullPointerException("options"); }
         this.options = options;
         this.transport = new Transport(options);
-        this.callerSetsTimeout = options.timeoutSet
-                || (options.httpClient != null && options.httpClient.callTimeoutMillis() != 0);
     }
 
     /**
@@ -203,11 +199,8 @@ public final class TrustedRouterClient implements Closeable {
      * @throws TrustedRouterException if the request or response fails validation, or the service returns an error
      */
     public ChatCompletion chatCompletions(ChatRequest request) throws TrustedRouterException {
-        return chatCompletion(request, wholeAnswer(request.getCallOptions()));
-    }
-
-    private ChatCompletion chatCompletion(ChatRequest request, CallOptions options)
-            throws TrustedRouterException {
+        CallOptions options = request.hasDefaultTimeout()
+                ? wholeAnswer(request.getCallOptions(), false) : wholeAnswer(request.getCallOptions());
         JsonElement json = json(
                 Transport.Plane.INFERENCE, "POST", "/chat/completions", request.toJson(false),
                 idempotent(options));
@@ -276,16 +269,14 @@ public final class TrustedRouterClient implements Closeable {
 
     /**
      * Runs a first-class Synth/Fusion request. Unless the call has a timeout of its own, it may take
-     * {@link TrustedRouter#DEFAULT_ANSWER_TIMEOUT_MILLIS}, whatever the client's timeout is.
+     * {@link TrustedRouter#DEFAULT_ANSWER_TIMEOUT_MILLIS}, whatever timeout the client's options have.
      *
      * @param request the request body and per-call options
      * @return the fusion
      * @throws TrustedRouterException if the request or response fails validation, or the service returns an error
      */
     public ChatCompletion fusion(FusionRequest request) throws TrustedRouterException {
-        CallOptions options = request.getCallOptions();
-        return chatCompletion(
-                request.toChatRequest(), options.hasTimeoutOverride() ? options : anHour(options));
+        return chatCompletions(request.toChatRequest());
     }
 
     /**
@@ -874,13 +865,19 @@ public final class TrustedRouterClient implements Closeable {
         return Transport.decodeJson(transport.executeAbsolute(url, "GET", false));
     }
 
-    /** The options of a call that waits for a whole answer: an hour, unless the caller set a limit. */
-    private CallOptions wholeAnswer(CallOptions options) {
-        return options.hasTimeoutOverride() || callerSetsTimeout ? options : anHour(options);
+    private CallOptions wholeAnswer(CallOptions given) {
+        return wholeAnswer(given, given.hasTimeoutOverride() || options.timeoutSet);
     }
 
-    private static CallOptions anHour(CallOptions options) {
-        return options.toBuilder().timeoutMillis(TrustedRouter.DEFAULT_ANSWER_TIMEOUT_MILLIS).build();
+    /**
+     * The options of a call that waits for a whole answer: an hour, unless a limit was given. A call
+     * timeout of the caller's own OkHttp client is one, though the SDK's takes its place, as before.
+     */
+    private CallOptions wholeAnswer(CallOptions given, boolean limited) {
+        if (limited || (options.httpClient != null && options.httpClient.callTimeoutMillis() != 0)) {
+            return given;
+        }
+        return given.toBuilder().timeoutMillis(TrustedRouter.DEFAULT_ANSWER_TIMEOUT_MILLIS).build();
     }
 
     private static CallOptions idempotent(CallOptions options) {
