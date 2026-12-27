@@ -31,8 +31,8 @@ interface Sigstore {
 
     /**
      * The production root as it is now, from Sigstore's own update chain. It throws when it cannot be had. Each
-     * update starts at the root that comes with the library, in a new temporary folder that is removed afterwards,
-     * and never at a file that an earlier one left.
+     * update starts at the root that comes with the library, in a new temporary folder, and never at a file that an
+     * earlier one left. The folder is removed afterwards if it can be.
      */
     Root updatedRoot() throws Exception;
 

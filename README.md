@@ -431,9 +431,11 @@ their folder, so keep them in a folder only you can read. The Python, JavaScript
 the same file, so a job with an X25519 result key, as every job made here has, can be handed from one
 client to another.
 
-A call or a process that is broken off can leave a temporary file beside the two, whose name begins
-with a dot and ends with `.tmp`. It can hold all that the job file holds, the seed too: when you remove
-a job file to be rid of its seed, look for such a file as well.
+Once the job file says that the batch was accepted, `create` removes the sealed body if it can. An
+interrupted write or a failed cleanup can leave temporary files in the job's folder, even if the job
+file never got its name, and also after a `create` that went well. When you clear the seed, look for
+every file like `.orders-2026-12.sealed.json.<hex>.tmp`: each can hold all that the job file holds, the
+seed too.
 
 Let one program at a time work on a job file. Nothing locks it, so of two programs that change it at
 the same moment one can undo what the other saved. Threads of one program take turns at it.
@@ -468,9 +470,10 @@ What each call checks before it returns anything:
 - `await(timeout)` repeats `refresh()` and returns when a final summary has verified. Like `refresh()`
   it does not say whether the set of answers is complete.
 - `results()` gives nothing until the summary and the whole set of answers have passed their checks;
-  each answer is opened as it is given. A `for` loop throws an `UncheckedIOException` at an answer that
-  does not open; `read()` throws its cause. The first failure ends these results: ask the job for its
-  `results()` again to try once more.
+  each answer is opened as it is given. At an answer that does not open, `read()` throws an
+  `IOException`, and a `for` loop an `UncheckedIOException` with that as its cause. An unchecked
+  exception of a key of your own goes on as it is in both. The first failure ends these results: ask the
+  job for its `results()` again to try once more.
 - `verify(bytes)` makes those checks, without the network, on the answer to a read that you saved as it
   came.
 
@@ -496,7 +499,8 @@ exist too, and the library leaves its job file.
 
 When a batch may exist,
 
-- `create(jobFile)` alone sends the stored body again,
+- `create(jobFile)` alone returns the job at once if it is known to be accepted. Otherwise it sends the
+  stored body again or, if that is gone, looks for the batch by its ID,
 - `refresh()` of the opened job looks for the batch, or
 - a new batch with `replaces(oldJobFile)` seals the requests again, knowing that a second batch may
   then run and be charged beside the first.
@@ -559,15 +563,19 @@ Encrypted batches have these limits in this client:
   whose body asks for one, or for web search, fails and is not charged. In a Pool order, `create`
   refuses the batch.
 - **Complete results only**, and no deletion by the owner. A read brings the whole set of answers,
-  which is held in memory while it is checked. One that is larger than a quarter of the heap that the
-  process may use ends with the reason `too_large`: give it more with `-Xmx`. A create that needs such a
-  read to learn its outcome ends as uncertain, with the same reason.
+  which is held in memory while it is checked. It may be as large as a quarter of the heap that the
+  process may use, and 2 GiB at most, and may have 1,000,000 values in 1,000 nested levels that take
+  half of the heap at most. One over a limit ends with the reason `too_large`, and a create that needs
+  such a read to learn its outcome ends as uncertain, with the same reason. A larger heap (`-Xmx`) can
+  help while it is below 8 GiB. Where you expect large answers, make smaller batches: 512 MiB are enough
+  for 50,000 answers of 1 KB each. Checking the signatures of that many can take a minute or more.
 - **50,000 requests and 10 MiB** in one batch at most. The 10 MiB are the sealed body's, which is about
   7.5 MiB of requests.
 - **1,000 nested levels of JSON** are written and read: `create` refuses a request that goes deeper
   before it sends anything, and an answer that does, or that is no JSON at all, is in `getPlaintext()`
-  alone (`getCustomId()`, `getResponse()` and `getError()` are null). A response or an error that is not
-  an object is there alone as well.
+  alone (`getCustomId()`, `getResponse()` and `getError()` are null). So is an answer that would take
+  more than half of the heap with its values. A response or an error that is not an object is there
+  alone as well.
 - There is no command-line program for batches.
 
 Unsealed batches use the plain batch API, and need none of this:

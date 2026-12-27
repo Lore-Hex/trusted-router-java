@@ -50,7 +50,9 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -485,8 +487,8 @@ class CreateTest {
     @Test
     void requestsThatTogetherAreTooLongAreOnlyCounted() throws Exception {
         RequestItem item = new RequestItem("a", body("text", new JsonPrimitive("x".repeat(4 * 1024 * 1024))));
-        assertThat(new JobCreator.Requests(List.of(item, item), Machine.REAL).texts).containsExactly(item.text, item.text);
-        JobCreator.Requests over = new JobCreator.Requests(Collections.nCopies(400, item), Machine.REAL);
+        assertThat(new JobCreator.Requests(List.of(item, item)).texts).containsExactly(item.text, item.text);
+        JobCreator.Requests over = new JobCreator.Requests(Collections.nCopies(400, item));
         assertThat(over.texts).isEmpty();
         assertThat(over.count()).isEqualTo(400);
         assertThat(over.sizes()).hasSize(400).containsOnly(item.text.length);
@@ -663,15 +665,16 @@ class CreateTest {
             @Override
             public void ready() { Thread.currentThread().interrupt(); }
         };
-        AtomicInteger taken = new AtomicInteger();
-        ended(() -> world.create(world.orders().requests(counted(taken, 3, BatchRequest.of("a", new JsonObject())))));
-        assertThat(taken).hasValue(0);
+        ended(() -> world.create(world.orders().requests(() -> { throw new AssertionError("they were asked for"); })));
         assertThat(world.names()).isEmpty();
         assertThat(gateway.asked).isEmpty();
     }
 
-    /** Requests without an end, of which the third one takes until the call has been ended by {@code ending}. */
-    static Iterable<BatchRequest> endedAtTheThird(AtomicInteger taken, Runnable ending) {
+    /**
+     * Requests without an end, of which the third one takes until the call has been ended by {@code ending}. Nobody is to
+     * look at it any more then, not even when it is null.
+     */
+    static Iterable<BatchRequest> endedAtTheThird(AtomicInteger taken, Runnable ending, BatchRequest third) {
         BatchRequest request = World.requests(World.ORDERS).get(0);
         return () -> new Iterator<BatchRequest>() {
             @Override
@@ -679,17 +682,49 @@ class CreateTest {
 
             @Override
             public BatchRequest next() {
-                if (taken.incrementAndGet() == 3) { ending.run(); }
-                return request;
+                if (taken.incrementAndGet() != 3) { return request; }
+                ending.run();
+                return third;
             }
         };
+    }
+
+    /** The requests of a queue, which waits before it says whether there is another one. */
+    static Iterable<BatchRequest> queued(Queue<BatchRequest> queue, Runnable waiting) {
+        return () -> new Iterator<BatchRequest>() {
+            @Override
+            public boolean hasNext() {
+                waiting.run();
+                return !queue.isEmpty();
+            }
+
+            @Override
+            public BatchRequest next() { return queue.remove(); }
+        };
+    }
+
+    /** The three orders in a queue. */
+    static Queue<BatchRequest> queue() { return new ConcurrentLinkedQueue<>(World.requests(World.ORDERS)); }
+
+    @Test
+    void aCallThatIsEndedWhileItWaitsForARequestLeavesItInItsQueue() {
+        Queue<BatchRequest> queue = queue();
+        ended(() -> world.create(world.orders().requests(queued(queue, () -> Thread.currentThread().interrupt()))));
+        // Already when the caller is asked for the iterator, it can wait.
+        ended(() -> world.create(world.orders().requests(() -> {
+            Thread.currentThread().interrupt();
+            return queued(queue, () -> { throw new AssertionError("it was asked for more"); }).iterator();
+        })));
+        assertThat(queue).hasSize(3);
+        assertThat(world.names()).isEmpty();
+        assertThat(gateway.asked).isEmpty();
     }
 
     @Test
     void aCallThatIsEndedWhileItsRequestsAreReadTakesNoMoreOfThem() {
         AtomicInteger taken = new AtomicInteger();
         ended(() -> world.create(world.orders()
-                .requests(endedAtTheThird(taken, () -> Thread.currentThread().interrupt()))));
+                .requests(endedAtTheThird(taken, () -> Thread.currentThread().interrupt(), null))));
         assertThat(taken).hasValue(3);
         assertThat(world.names()).isEmpty();
         assertThat(gateway.asked).isEmpty();

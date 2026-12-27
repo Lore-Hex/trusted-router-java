@@ -162,8 +162,12 @@ public final class Transport {
         CANCELLATION.set(token);
     }
 
-    /** The token of the current worker thread, or null on a thread that has none. */
-    static CancellationToken currentCancellation() {
+    /**
+     * The token of the current worker thread.
+     *
+     * @return the token, or null on a thread that has none
+     */
+    public static CancellationToken currentCancellation() {
         return CANCELLATION.get();
     }
 

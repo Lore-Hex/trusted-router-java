@@ -32,6 +32,7 @@ import com.trustedrouter.batches.SealedRequestRejectedException;
 import com.trustedrouter.batches.StoredSealedBatch;
 import com.trustedrouter.errors.InternalException;
 import com.trustedrouter.internal.SingleSender.Reply;
+import com.trustedrouter.internal.batches.StandInGateway.Limit;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -341,31 +342,39 @@ class CreateAnswersTest {
         }
     }
 
-    /** Over the limit nobody looks at it, so it is not known that nothing signed was found. Nothing is written then. */
+    /** Over a limit nobody looks at it, so it is not known that nothing signed was found. Nothing is written then. */
     @Test
     void aReadAfterARefusalThatIsTooLargeLeavesTheOutcomeOpen() throws Exception {
-        for (int over = 0; over < 2; over++) {
-            anotherWorld(over);
-            int more = over;
-            refusesOnce();
-            gateway.readAnswers.add((body, view) -> {
-                Reply found = reply(200, gateway.finished(world.held()));
-                gateway.readLimit = found.body().length - more;
-                return found;
-            });
-            if (over == 0) {
-                assertThat(world.create().getState()).isEqualTo(SealedBatchState.ACCEPTED);
-                continue;
+        int number = 0;
+        for (Limit limit : Limit.values()) {
+            for (boolean over : new boolean[] {false, true}) {
+                anotherWorld(number++);
+                refusesOnce();
+                gateway.readAnswers.add((body, view) -> gateway.atLimit(limit, over, gateway.finished(world.held())));
+                if (!over) {
+                    assertThat(world.create().getState()).as(limit.name()).isEqualTo(SealedBatchState.ACCEPTED);
+                    continue;
+                }
+                uncertain(world, "too_large", 200, "an instance that holds the sealing key refused the batch, under its "
+                        + "signature (seal_window_closed). The batch may exist and may have run: " + CreateErrors.TOO_LARGE
+                        + " When its requests are sealed again with `replaces`, a second batch may run and be charged beside "
+                        + "it.", world::create);
+                stays("sealed");
+                assertThat(world.stored().has("refusal")).isFalse();
+                assertThat(gateway.asked).containsExactly(KEY, CREATE, read(world.held()));
             }
-            uncertain(world, "too_large", 200, "an instance that holds the sealing key refused the batch, under its signature "
-                    + "(seal_window_closed). The batch may exist and may have run: the gateway's answer to a read of it by its id "
-                    + "is larger than a quarter of the memory that this Java process may use, so nothing in it was looked at. Give "
-                    + "the process more (-Xmx) and refresh() the job before you seal its requests again with `replaces`, or a "
-                    + "second batch may run and be charged beside it.", world::create);
-            stays("sealed");
-            assertThat(world.stored().has("refusal")).isFalse();
-            assertThat(gateway.asked).containsExactly(KEY, CREATE, read(world.held()));
         }
+    }
+
+    /** What the limits are, and that more memory is not always the way out. */
+    @Test
+    void anAnswerThatIsTooLargeIsToldWithTheLimitsAndWhatHelps() {
+        assertThat(CreateErrors.TOO_LARGE).isEqualTo("the gateway's answer to a read of it by its id is over a limit of this "
+                + "library, so nothing in it was looked at. It may be as large as a quarter of the memory that this Java "
+                + "process may use, up to 2 GiB, and have 1,000,000 values in 1,000 nested levels that take half of that "
+                + "memory at most. If the process may use less than 8 GiB, more (-Xmx) can help: refresh() the job then. "
+                + "Where large answers are expected, make smaller batches.");
+        assertThat(List.of(StrictJson.MAX_VALUES, StrictJson.MAX_DEPTH)).containsExactly(1_000_000, 1_000);
     }
 
     // --- a request that is not valid -------------------------------------------------------------------------------------
@@ -407,6 +416,23 @@ class CreateAnswersTest {
                     "its answer could not be checked " + row.why, world::create);
             assertThat(error.getMessage()).doesNotContain("messages must not be empty", "unit_rule");
             stays("sealed");
+        }
+    }
+
+    /** For one that is not signed as the batch's own would be, a key store elsewhere sees no request at all. */
+    @Test
+    void aResultKeyThatIsKeptElsewhereIsAskedOnceForADetailThatIsGenuine() throws Exception {
+        for (boolean genuine : new boolean[] {true, false}) {
+            anotherWorld(genuine ? 1 : 0);
+            JobReadsTest.KeptElsewhere key = new JobReadsTest.KeptElsewhere();
+            gateway.createAnswers.add((body, view) -> {
+                StandInGateway.Job job = gateway.open(body);
+                return StandInGateway.detail(job, DETAIL, genuine ? job.by : OTHER, Holder.AS_IT_IS);
+            });
+            createEnded(world, genuine ? Outcome.REJECTED : Outcome.UNCHECKED,
+                    genuine ? "sealed_request_rejected" : "detail_unverified", 400, "",
+                    () -> world.create(world.orders().resultKey(key)));
+            assertThat(key.asked).isEqualTo(genuine ? 1 : 0);
         }
     }
 
@@ -622,21 +648,22 @@ class CreateAnswersTest {
 
     @Test
     void withTheBodyGoneAReadThatIsTooLargeLeavesTheOutcomeOpen() throws Exception {
-        lostAfterItWasStored(world.orders());
-        Files.delete(world.body());
-        byte[] file = Files.readAllBytes(world.file());
-        Reply found = reply(200, gateway.finished(world.held()));
-        gateway.readAnswers.addAll(List.of(always(found), always(found)));
-        gateway.readLimit = found.body().length - 1;
-        SealedCreateException error = uncertain(world, "too_large", 200, "the stored body is gone, so the create cannot be sent "
-                + "again. The batch may exist and may have run: the gateway's answer to a read of it by its id is larger",
-                world::again);
-        assertThat(error).hasMessageEndingWith("The library removes neither the job file nor the stored body");
-        assertThat(world.file()).hasBinaryContent(file);
-        assertThat(world.names()).containsExactly("orders.sealed.json");
-        gateway.readLimit++;
-        assertThat(world.again().getState()).isEqualTo(SealedBatchState.ACCEPTED);
-        assertThat(gateway.bodies).hasSize(1);
+        for (Limit limit : Limit.values()) {
+            anotherWorld(limit.ordinal());
+            lostAfterItWasStored(world.orders());
+            Files.delete(world.body());
+            byte[] file = Files.readAllBytes(world.file());
+            for (boolean over : new boolean[] {true, false}) {
+                gateway.readAnswers.add((body, view) -> gateway.atLimit(limit, over, gateway.finished(world.held())));
+            }
+            SealedCreateException error = uncertain(world, "too_large", 200, "the stored body is gone, so the create cannot be "
+                    + "sent again. The batch may exist and may have run: " + CreateErrors.TOO_LARGE, world::again);
+            assertThat(error).hasMessageEndingWith("The library removes neither the job file nor the stored body");
+            assertThat(world.file()).hasBinaryContent(file);
+            assertThat(world.names()).containsExactly("orders.sealed.json");
+            assertThat(world.again().getState()).as(limit.name()).isEqualTo(SealedBatchState.ACCEPTED);
+            assertThat(gateway.bodies).hasSize(1);
+        }
     }
 
     private void notSent(byte[] data, String reason, String text) throws IOException {

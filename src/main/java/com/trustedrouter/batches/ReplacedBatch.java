@@ -76,9 +76,9 @@ public final class ReplacedBatch implements Serializable {
     public String getEvidence() { return evidence; }
 
     /**
-     * Whether the gateway's answer about that batch was larger than a quarter of the memory that this Java process may
-     * use, so that nothing in it was looked at. That says nothing about whether the batch was accepted: give the
-     * process more ({@code -Xmx}) and refresh the job again.
+     * Whether the gateway's answer about that batch was over a limit of this library, so that nothing in it was looked
+     * at. That says nothing about whether the batch was accepted. {@link SealedBatchJob} has the limits, and says when
+     * more memory helps: refresh the job again then.
      *
      * @return true when the last answer about it was too large
      */

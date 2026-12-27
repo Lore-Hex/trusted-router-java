@@ -70,7 +70,8 @@ and the members in your order. So close to 10 MiB a batch can fit in one SDK and
 
 A job's `await` is `wait` in the other SDKs, since `Object` has a method of that name. Interrupting the
 thread is what aborting a `signal` is in JavaScript: it ends a call for a sealed batch that is using the
-network. The API key of a client does not change, so the reason `api_key_changed` does not occur. The
+network. The API key of a client does not change, so the reason `api_key_changed` does not occur. An
+answer to `GET /sealing-key` that comes compressed is refused at step 1, and taken in JavaScript. The
 custody lists and their bundles are fetched one after the other, and all at once in JavaScript. The
 Sigstore library is an optional dependency, and it brings no finished trust root along, so the first
 check of a sealing key needs one successful update of that root. On Android a new sealed batch cannot be

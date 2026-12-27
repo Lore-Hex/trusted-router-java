@@ -16,6 +16,7 @@ import com.trustedrouter.batches.SealedBatchSummary;
 import com.trustedrouter.batches.SealedCheckException;
 import com.trustedrouter.batches.SealedFormatException;
 import com.trustedrouter.batches.SealedJobFileException;
+import com.trustedrouter.internal.SingleSender;
 import com.trustedrouter.internal.SingleSender.Reply;
 import java.io.IOException;
 import java.nio.file.InvalidPathException;
@@ -85,6 +86,7 @@ final class JobReader {
         }
         if (Json.member(document, "results") instanceof JsonArray results) {
             for (JsonElement result : results) {
+                SingleSender.requireRunning(); // there can be many, and none that is genuine
                 Boolean verified = Codes.unlessRefused(() -> {
                     FinishedJob.checkSingle(ReturnedAnswer.of(result), view);
                     return true;
@@ -96,15 +98,20 @@ final class JobReader {
     }
 
     /**
-     * What one read of a batch proves, or null. Whatever else it says is left out. An answer over the limit is not
+     * What one read of a batch proves, or null. Whatever else it says is left out. An answer over a limit is not
      * looked at, which says nothing about what it proves: for that alone this throws a {@link SealedFormatException}.
      */
     Proof proofOf(BatchView view) throws IOException {
         Reply reply = gateway.read(view);
         if (reply.status() != 200) { return null; }
-        int limit = gateway.readLimit();
-        ApiAnswers.requireSize(reply.body(), limit, "read answer");
-        return proofIn(Codes.unlessRefused(() -> ApiAnswers.read(reply.body(), limit, "read answer")), view);
+        JsonElement document;
+        try {
+            document = ApiAnswers.read(reply.body(), gateway.readLimit(), "read answer");
+        } catch (SealedFormatException refused) {
+            if (refused.getReason().equals(ApiAnswers.TOO_LARGE)) { throw refused; }
+            return null;
+        }
+        return proofIn(document, view);
     }
 
     /** The job is accepted when anything in the read is signed for it. */
@@ -214,7 +221,7 @@ final class JobReader {
                     + "signed; " + where + ". This job's own state is still " + state + ".";
         } else if (report.isAnswerTooLarge()) {
             more = " Whether the batch this job replaces (" + report.getBatchId() + ") was accepted is not known: "
-                    + CreateErrors.TOO_LARGE + ".";
+                    + CreateErrors.TOO_LARGE;
         } else {
             more = " Nothing that its epoch signed was found for the batch this job replaces (" + report.getBatchId() + ").";
         }
@@ -303,7 +310,7 @@ final class JobReader {
         }
         FinishedJob finished;
         try {
-            finished = FinishedJob.check(ApiAnswers.finished(document), job.view);
+            finished = FinishedJob.check(ApiAnswers.finished(document), job.view, machine::requireRunning);
         } catch (SealedFormatException refused) {
             acceptProven(place, job, document);
             throw refused;
@@ -335,7 +342,8 @@ final class JobReader {
             throw failed;
         }
         machine.requireRunning();
-        StrictJson.Document read = StrictJson.read(plaintext, Integer.MAX_VALUE);
+        // The caller gets the text whatever comes of this, and it is held more than once by then. Its values come on top.
+        StrictJson.Document read = StrictJson.read(plaintext, Integer.MAX_VALUE, StrictJson.MAX_MEMORY - plaintext.length);
         JsonElement item = read == null ? null : read.value;
         return new SealedBatchResult((int) answer.index, Json.text(Json.member(item, "custom_id")),
                 Json.object(Json.member(item, "response")), Json.object(Json.member(item, "error")), answer.run, plaintext);

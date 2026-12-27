@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /** The six steps of the check of the sealing key on evidence that is given: every rule alone. */
@@ -476,8 +477,25 @@ class SealingStepsTest {
         assertThat(claims.getAsJsonObject("submods").getAsJsonObject("gce").get("project_number"))
                 .isEqualTo(policy.get("project_number"));
         assertThat(claims.getAsJsonArray("google_service_accounts").get(0)).isEqualTo(policy.get("service_account"));
+        assertThat(Attestation.HARDWARE).isEqualTo(
+                policy.getAsJsonArray("hwmodels").asList().stream().map(JsonElement::getAsString).toList());
         assertThat(CustodyBundle.SIGNER).isEqualTo(policy.get("custody_signer_identity").getAsString());
         assertThat(CustodyBundle.ISSUER).isEqualTo(policy.get("custody_signer_issuer").getAsString());
+        // Of each of these the library takes one text alone, and it takes the vectors' own evidence.
+        byte[][] valid = Stream.of("answer_json", "custody_list_json", "custody_bundle_json")
+                .map(name -> Vectors.utf8(file.getAsJsonObject("valid").get(name).getAsString())).toArray(byte[][]::new);
+        SealingAnswer.parse(valid[0]);
+        CustodyList.parse(valid[1]);
+        CustodyBundle.parse(valid[2]);
+        JsonObject list = Vectors.parse(Vectors.string(valid[1]));
+        assertThat(Vectors.parse(Vectors.string(valid[0])).get("att_kind")).isEqualTo(policy.get("att_kind"));
+        assertThat(list.get("schema")).isEqualTo(policy.get("custody_list_schema"));
+        assertThat(list.get("plane")).isEqualTo(policy.get("custody_list_plane"));
+        assertThat(Vectors.parse(Vectors.string(valid[2])).get("mediaType")).isEqualTo(policy.get("bundle_media_type"));
+        long margin = policy.get("seal_window_margin_seconds").getAsLong();
+        refusedAt(6, "seal_window", "the policy's margin", () -> choose(v -> epochOf(v).addProperty("seal_not_after", NOW + margin)));
+        assertThat(choose(v -> epochOf(v).addProperty("seal_not_after", NOW + margin + 1)).epoch().id).isEqualTo(holder.id);
+        assertThat(policy.keySet()).hasSize(12);
         assertThat(ProductionChecker.HOSTS)
                 .containsExactly("https://trust.trustedrouter.com", "https://trust.quill.lorehex.co");
     }

@@ -48,6 +48,8 @@ class CreateFilesTest {
     Path folder;
     private World world;
     private StandInGateway gateway;
+    /** How often another program has changed something, so that no test passes without it. */
+    private int changes;
 
     @BeforeEach
     void begin() throws IOException {
@@ -380,16 +382,31 @@ class CreateFilesTest {
 
     // --- what is there when it goes out ---------------------------------------------------------------------------------
 
-    /** What another program does once both files have their names. */
-    private void onceBothHaveTheirNames(boolean numbered, ThrowingCallable change) {
+    private static final boolean[] WITH_LINKS_AND_WITHOUT = {true, false};
+
+    /** What another program does once both files have their names, by a hard link each or, where there are none, a move. */
+    private void onceBothHaveTheirNames(boolean numbered, boolean links, ThrowingCallable change) {
         world.time.disk = new NumberedDisk(numbered) {
-            private int links;
+            private int names;
+
+            /** The body gets its name first, and then the job file. */
+            private void named() {
+                if (++names != 2) { return; }
+                assertThat(catchThrowable(change)).isNull();
+                changes++;
+            }
 
             @Override
             void link(Path name, Path existing) throws IOException {
+                if (!links) { throw new UnsupportedOperationException(); }
                 super.link(name, existing);
-                // The body gets its name first, and then the job file.
-                if (++links == 2) { assertThat(catchThrowable(change)).isNull(); }
+                named();
+            }
+
+            @Override
+            void move(Path from, Path to) throws IOException {
+                super.move(from, to);
+                if (!links) { named(); }
             }
         };
     }
@@ -411,19 +428,56 @@ class CreateFilesTest {
         if (!SYSTEM.isWindows()) {
             rows.add(new Row("body_changed", "the body just sealed was replaced", this::aCopyTakesTheBodysName));
         }
-        for (Row row : rows) {
-            anotherWorld("row" + new HashSet<>(in(folder)).size());
-            onceBothHaveTheirNames(!SYSTEM.isWindows(), row.change);
-            refused(row.reason, row.text, "", world::create);
-            assertThat(gateway.asked).containsExactly(KEY);
+        for (boolean links : WITH_LINKS_AND_WITHOUT) {
+            for (Row row : rows) {
+                anotherWorld("row" + new HashSet<>(in(folder)).size());
+                onceBothHaveTheirNames(!SYSTEM.isWindows(), links, row.change);
+                refused(row.reason, row.text, "", world::create);
+                assertThat(gateway.asked).containsExactly(KEY);
+            }
         }
+        assertThat(changes).isEqualTo(2 * rows.size());
     }
 
     @Test
     void whereFilesHaveNoNumbersACopyOfTheBodyIsTakenForIt() throws Exception {
-        onceBothHaveTheirNames(false, this::aCopyTakesTheBodysName);
-        assertThat(world.create().getState()).isEqualTo(SealedBatchState.ACCEPTED);
-        assertThat(gateway.asked).containsExactly(KEY, CREATE);
+        for (boolean links : WITH_LINKS_AND_WITHOUT) {
+            anotherWorld("links" + links);
+            onceBothHaveTheirNames(false, links, this::aCopyTakesTheBodysName);
+            assertThat(world.create().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+            assertThat(gateway.asked).containsExactly(KEY, CREATE);
+        }
+        assertThat(changes).isEqualTo(2);
+    }
+
+    /** A cleanup that fails ends nothing, and leaves the files that the README tells of. */
+    @Test
+    void whatACleanupLeavesThatFailsHasAPrivateNameAndCanHoldTheSeed() throws Exception {
+        for (boolean links : WITH_LINKS_AND_WITHOUT) {
+            anotherWorld("links" + links);
+            world.time.disk = new Disk() {
+                @Override
+                void link(Path name, Path existing) throws IOException {
+                    if (!links) { throw new UnsupportedOperationException(); }
+                    super.link(name, existing);
+                }
+
+                @Override
+                void removeQuietly(Path file) { super.removeQuietly(file.resolveSibling("not there")); }
+            };
+            assertThat(world.create().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+            // The body has a private name again when it goes. A hard link leaves both files the ones that they began with.
+            List<String> left = new ArrayList<>(List.of("orders.sealed.json", ".orders.sealed.body.<hex>.tmp"));
+            if (links) { left.addAll(List.of(".orders.sealed.body.<hex>.tmp", ".orders.sealed.json.<hex>.tmp")); }
+            assertThat(world.names()).extracting(name -> name.replaceFirst("\\.[0-9a-f]{16}\\.", ".<hex>."))
+                    .containsExactlyInAnyOrderElementsOf(left);
+            String seed = world.stored().getAsJsonObject("result_key").get("private_seed").getAsString();
+            for (String name : world.names()) {
+                assertThat(Files.readString(world.file(name)).contains(seed)).as(name).isEqualTo(name.contains("json"));
+            }
+            assertThat(world.again().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+            assertThat(gateway.asked).containsExactly(KEY, CREATE);
+        }
     }
 
     /** Every step on the disk in its turn, before one of which something happens. */

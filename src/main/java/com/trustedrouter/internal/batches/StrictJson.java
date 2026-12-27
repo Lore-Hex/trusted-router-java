@@ -17,8 +17,8 @@ import java.util.Map;
  *
  * <p>Gson's own parsers take more than JSON (single quotes, comments, names without quotes, text after
  * the end), and they do not say that a member was given twice. This one takes one JSON text and nothing
- * else, in valid UTF-8, no deeper than {@link #MAX_DEPTH} and with no more values than it is allowed to
- * make. It uses no recursion, so no input can end the stack. It never quotes what it read.
+ * else, in valid UTF-8, no deeper than {@link #MAX_DEPTH}, and with no more values than it is allowed, nor
+ * with more memory for them. It uses no recursion, so no input can end the stack. It never quotes what it read.
  *
  * <p>The values are Gson's. A number keeps its spelling. Of a member given twice the last one counts,
  * as in ordinary JSON, and {@link Document#duplicate} says that there was one.
@@ -27,11 +27,24 @@ final class StrictJson {
     /** How many arrays and objects may be open at one time. */
     static final int MAX_DEPTH = 1000;
     /**
-     * How many values a text may have, other than an answer that has been opened. A read of 50,000
-     * answers has fewer than 500,000. Each one takes far more memory than the byte or two that can
-     * spell it.
+     * How many values a text may have, other than an answer that has been opened. No read needs more than half of
+     * them: a Pool order with 50,000 requests, each answered by a run of its own, has six for each answer, and three
+     * for each run that its summary names.
      */
     static final int MAX_VALUES = 1_000_000;
+    /** How many bytes of memory the values of a text may take, by the estimate below: half of what the process may use. */
+    static final long MAX_MEMORY = Runtime.getRuntime().maxMemory() / 2;
+    /**
+     * What Gson and the JDK take at most, in bytes: for any value, more for one that holds others, and for a member
+     * with its name. A value in a list can be spelled with two bytes, so this is what bounds it, and not the length of
+     * the text. The bytes of a string or a number come on top. While a string is made that has an escape, or a
+     * character outside ASCII, it is there several times over. In a heap over 32 GB, where references are longer, some
+     * values take up to a seventh more.
+     */
+    private static final int VALUE = 100;
+    private static final int CONTAINER = 100;
+    private static final int MEMBER = 200;
+    private static final int DECODED_BYTE = 8;
 
     /** One JSON text that was read. */
     static final class Document {
@@ -56,13 +69,20 @@ final class StrictJson {
         }
     }
 
-    /** The text is not JSON, or it is more than this reader takes. It says nothing of what it was. */
-    private static final class NotJson extends Exception {
+    /** The text is not JSON. It says nothing of what it was. */
+    static class NotJson extends Exception {
         private static final long serialVersionUID = 1L;
 
         private NotJson() {
             super("not JSON", null, false, false);
         }
+    }
+
+    /** The text is over a limit of this reader, which has not looked at all of it. */
+    static final class TooMuch extends NotJson {
+        private static final long serialVersionUID = 1L;
+
+        private TooMuch() {}
     }
 
     private static final class Open {
@@ -77,6 +97,7 @@ final class StrictJson {
 
     private final byte[] raw;
     private final int maxValues;
+    private final long maxMemory;
     private final Map<String, int[]> members = new HashMap<>();
     private final Map<String, String> names = new HashMap<>();
     private final List<Open> open = new ArrayList<>();
@@ -86,40 +107,53 @@ final class StrictJson {
     /** The last value is a container that has just been opened. */
     private boolean opened;
     private int values;
+    private long memory;
     private boolean duplicate;
 
-    private StrictJson(byte[] raw, int maxValues) {
+    private StrictJson(byte[] raw, int maxValues, long maxMemory) {
         this.raw = raw;
         this.maxValues = maxValues;
+        this.maxMemory = maxMemory;
     }
 
-    /** The document, or null when the bytes are not one JSON text in UTF-8, or have too many values. */
+    /** The document, or null when the bytes are not one JSON text in UTF-8, or are over a limit. */
     static Document read(byte[] raw) {
-        return read(raw, MAX_VALUES);
+        return read(raw, MAX_VALUES, MAX_MEMORY);
     }
 
-    /** The same with a number of values of its own. */
-    static Document read(byte[] raw, int maxValues) {
-        if (!Bytes.isUtf8(raw)) { return null; }
-        StrictJson reader = new StrictJson(raw, maxValues);
+    /** The same with a number of values and a memory of its own. */
+    static Document read(byte[] raw, int maxValues, long maxMemory) {
         try {
-            JsonElement value = reader.document();
-            return new Document(value, reader.duplicate, raw, reader.members);
+            return parse(raw, maxValues, maxMemory);
         } catch (NotJson refused) {
             return null;
         }
     }
 
+    /** The same for whom it matters which of the two it was: this throws {@link TooMuch} for a text over a limit. */
+    static Document parse(byte[] raw, int maxValues, long maxMemory) throws NotJson {
+        if (!Bytes.isUtf8(raw)) { throw new NotJson(); }
+        StrictJson reader = new StrictJson(raw, maxValues, maxMemory);
+        JsonElement value = reader.document();
+        return new Document(value, reader.duplicate, raw, reader.members);
+    }
+
     /** Whether the text is a number as JSON spells it, and nothing else. */
     static boolean isNumber(String text) {
         if (!Bytes.isAscii(text) || text.isEmpty()) { return false; }
-        StrictJson reader = new StrictJson(Bytes.ascii(text), 1);
+        StrictJson reader = new StrictJson(Bytes.ascii(text), 1, Long.MAX_VALUE);
         try {
             reader.number();
             return reader.at == reader.raw.length;
         } catch (NotJson refused) {
             return false;
         }
+    }
+
+    /** Counts what is about to be made. */
+    private void take(long bytes) throws TooMuch {
+        memory += bytes;
+        if (memory > maxMemory) { throw new TooMuch(); }
     }
 
     private JsonElement document() throws NotJson {
@@ -169,6 +203,7 @@ final class StrictJson {
 
     private JsonElement member(Open inner) throws NotJson {
         if (!isNext('"')) { throw new NotJson(); }
+        take(MEMBER);
         String name = string();
         String known = names.putIfAbsent(name, name);
         inner.name = known == null ? name : known;
@@ -181,11 +216,14 @@ final class StrictJson {
 
     /** A value that has no other inside it, or a container that has just been opened. */
     private JsonElement value() throws NotJson {
-        if (at >= raw.length || ++values > maxValues) { throw new NotJson(); }
+        if (at >= raw.length) { throw new NotJson(); }
+        if (++values > maxValues) { throw new TooMuch(); }
+        take(VALUE);
         byte first = raw[at];
         JsonElement value;
         if (first == '{' || first == '[') {
-            if (open.size() >= MAX_DEPTH) { throw new NotJson(); }
+            if (open.size() >= MAX_DEPTH) { throw new TooMuch(); }
+            take(CONTAINER);
             at++;
             value = first == '{' ? new JsonObject() : new JsonArray();
             open.add(new Open(value));
@@ -229,6 +267,7 @@ final class StrictJson {
             if (isNext('+') || isNext('-')) { at++; }
             digits();
         }
+        take(at - start);
         return new JsonPrimitive(new SpelledNumber(
                 new String(raw, start, at - start, StandardCharsets.US_ASCII)));
     }
@@ -243,19 +282,23 @@ final class StrictJson {
     private String string() throws NotJson {
         int start = ++at;
         StringBuilder text = null;
+        boolean plain = true;
         while (at < raw.length) {
             byte next = raw[at];
             if (next == '"') {
+                take(plain ? at - start : (long) DECODED_BYTE * (at - start));
                 String rest = new String(raw, start, at - start, StandardCharsets.UTF_8);
                 at++;
                 return text == null ? rest : text.append(rest).toString();
             }
             // A byte of a character outside ASCII is negative here.
             if (next >= 0 && next < 0x20) { throw new NotJson(); }
+            if (next < 0 || next == '\\') { plain = false; }
             if (next != '\\') {
                 at++;
                 continue;
             }
+            take((long) DECODED_BYTE * (at - start + 1)); // with the character that the escape stands for
             if (text == null) { text = new StringBuilder(); }
             text.append(new String(raw, start, at - start, StandardCharsets.UTF_8));
             at++;

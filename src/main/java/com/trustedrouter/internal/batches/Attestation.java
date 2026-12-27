@@ -23,7 +23,7 @@ final class Attestation {
     private static final String AUDIENCE = "trustedrouter-sealing-key-v1";
     private static final String PROJECT_NUMBER = "44325983244";
     private static final String SERVICE_ACCOUNT = "quill-workload@quill-cloud-proxy.iam.gserviceaccount.com";
-    private static final List<String> HARDWARE = List.of("GCP_AMD_SEV", "GCP_AMD_SEV_ES", "GCP_INTEL_TDX");
+    static final List<String> HARDWARE = List.of("GCP_AMD_SEV", "GCP_AMD_SEV_ES", "GCP_INTEL_TDX");
 
     private static final int MAX_BYTES = 64 * 1024;
     private static final int MAX_SKEW = 60;

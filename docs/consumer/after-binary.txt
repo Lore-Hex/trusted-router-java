@@ -173,6 +173,7 @@ com/trustedrouter/internal/batches/EpochDocument$Recipient.class
 com/trustedrouter/internal/batches/EpochDocument.class
 com/trustedrouter/internal/batches/Evidence$Kind.class
 com/trustedrouter/internal/batches/Evidence.class
+com/trustedrouter/internal/batches/FinishedJob$Between.class
 com/trustedrouter/internal/batches/FinishedJob$Checked.class
 com/trustedrouter/internal/batches/FinishedJob.class
 com/trustedrouter/internal/batches/Gateway.class
@@ -215,6 +216,7 @@ com/trustedrouter/internal/batches/ProductionChecker$Update.class
 com/trustedrouter/internal/batches/ProductionChecker.class
 com/trustedrouter/internal/batches/RecipientChecker.class
 com/trustedrouter/internal/batches/RequestItem.class
+com/trustedrouter/internal/batches/RequestSource.class
 com/trustedrouter/internal/batches/ReturnedAnswer.class
 com/trustedrouter/internal/batches/Schema$Check.class
 com/trustedrouter/internal/batches/Schema$Field.class
@@ -234,6 +236,7 @@ com/trustedrouter/internal/batches/SpelledNumber.class
 com/trustedrouter/internal/batches/StrictJson$Document.class
 com/trustedrouter/internal/batches/StrictJson$NotJson.class
 com/trustedrouter/internal/batches/StrictJson$Open.class
+com/trustedrouter/internal/batches/StrictJson$TooMuch.class
 com/trustedrouter/internal/batches/StrictJson.class
 com/trustedrouter/internal/batches/Suite.class
 com/trustedrouter/internal/batches/TrustFetch.class

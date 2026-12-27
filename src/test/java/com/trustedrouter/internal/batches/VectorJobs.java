@@ -200,7 +200,9 @@ final class VectorJobs {
                 "finalized_at", "ended_at", "answers");
         String suite = entry.object("result_key").get("suite").getAsString();
         boolean opens = suite.equals(Vectors.X25519);
-        if (!opens) {
+        if (opens) {
+            SharedVectorsTest.assertPair(Vectors.resultKey(entry.object("result_key")), entry.object("result_key"));
+        } else {
             // Without ML-KEM-768 the library takes no job file with this key's seed. With the key kept
             // elsewhere it takes every step but the opening of the answers.
             SharedVectorsTest.inPart();

@@ -12,6 +12,7 @@ import static com.trustedrouter.internal.batches.StandInGateway.reply;
 import static com.trustedrouter.internal.batches.StandInGateway.running;
 import static com.trustedrouter.internal.batches.Vectors.parse;
 import static com.trustedrouter.internal.batches.Vectors.string;
+import static com.trustedrouter.internal.batches.Vectors.utf8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.gson.JsonArray;
@@ -20,6 +21,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.trustedrouter.batches.BatchPool;
+import com.trustedrouter.batches.BatchRequest;
 import com.trustedrouter.batches.NewSealedBatch;
 import com.trustedrouter.batches.SealedBatchException;
 import com.trustedrouter.batches.SealedBatchJob;
@@ -28,6 +30,7 @@ import com.trustedrouter.batches.SealedBatchResult;
 import com.trustedrouter.batches.SealedBatchState;
 import com.trustedrouter.batches.SealedBatchStatus;
 import com.trustedrouter.batches.SealedBatchSummary;
+import com.trustedrouter.batches.SealedCheckException;
 import com.trustedrouter.batches.SealedCreateException;
 import com.trustedrouter.batches.SealedCreateException.Outcome;
 import com.trustedrouter.batches.SealedFormatException;
@@ -42,6 +45,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -556,5 +560,56 @@ class PoolCreateTest {
         }
         assertThat(gateway.asked).contains(KEY, CREATE);
         assertThat(gateway.readAnswers).isEmpty();
+    }
+
+    /**
+     * The largest read that there is: 50,000 answers, each of a run of its own, so that the summary names as many runs.
+     * Only the first answer is genuine, since it takes long to sign them all.
+     */
+    private byte[] finishedWithARunForEach(StandInGateway.Job batch) {
+        JsonArray kept = new JsonArray();
+        StringBuilder answers = new StringBuilder();
+        JsonObject answer = StandInGateway.answerOf(batch, 0, batch.by, "1801101300000000-1",
+                StandInGateway.plaintext(batch, 0), batch.view.parsed.resultPublic);
+        for (int index = 0; index < batch.view.parsed.count; index++) {
+            JsonObject run = new JsonObject();
+            run.addProperty("run", 1_801_101_300_000_000L + index + "-1");
+            run.addProperty("items", String.valueOf(index));
+            kept.add(run);
+            answer.addProperty("index", index);
+            answer.add("run", run.get("run"));
+            answers.append(index == 0 ? "" : ",").append(answer);
+        }
+        // Written out piece by piece: a tree of it all would leave the library little of a test's memory.
+        String read = StandInGateway.finished(batch, gateway.summaryOf(batch, batch.by, value -> value.add("kept", kept)),
+                new JsonArray()).toString();
+        assertThat(read).endsWith("[]}");
+        return utf8(read.substring(0, read.length() - 2) + answers + "]}");
+    }
+
+    /** The length of a ciphertext in a read. */
+    private static long sealedLength(int bytes) { return Bytes.base64(new byte[bytes + 16]).length(); }
+
+    @Test
+    void anOrderWithARunForEachOfItsManyRequestsIsWithinEveryLimitOfARead() throws Exception {
+        int count = Header.MAX_REQUESTS;
+        SealedBatchJob job = world.create(order().requests(IntStream.range(0, count)
+                .mapToObj(index -> BatchRequest.of(String.valueOf(index), new JsonObject())).toList()));
+        byte[] read = finishedWithARunForEach(world.held());
+        for (int reads = 0; reads < 2; reads++) { gateway.readAnswers.add(always(Reply.answer(200, null, read))); }
+        assertThat(job.refresh().getSummary().getCount()).isEqualTo(count);
+        // The second answer is the first with another place, so the summary and the whole set have passed by then.
+        SealedCheckException error = (SealedCheckException) refused("answer_signature", job::results);
+        assertThat(error.getCheck()).isEqualTo(3);
+        assertThat(error.getIndex()).isEqualTo(1);
+        // Six values for each answer and three for each run, and some around them.
+        int values = 9 * count + 30;
+        assertThat(values).isLessThan(StrictJson.MAX_VALUES);
+        assertThat(StrictJson.read(read, 9 * count, StrictJson.MAX_MEMORY)).isNull();
+        // The README says that 512 MiB are enough when each answer has 1 KB. The parallel collector counts 455 of them.
+        long heap = 455L << 20;
+        long longer = count * (sealedLength(1024) - sealedLength(utf8(StandInGateway.plaintext(world.held(), 0)).length));
+        assertThat(read.length + longer).isLessThan(heap / 4);
+        assertThat(StrictJson.read(read, values, heap / 2 - longer)).isNotNull();
     }
 }

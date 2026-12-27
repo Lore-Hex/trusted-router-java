@@ -10,6 +10,7 @@ import com.trustedrouter.TrustedRouterClient;
 import com.trustedrouter.TrustedRouterOptions;
 import com.trustedrouter.batches.AsyncBatches;
 import com.trustedrouter.batches.AsyncSealedBatchJob;
+import com.trustedrouter.batches.BatchRequest;
 import com.trustedrouter.batches.Batches;
 import com.trustedrouter.batches.SealedBatchException.SealingKeyException;
 import com.trustedrouter.batches.SealedBatchJob;
@@ -17,19 +18,26 @@ import com.trustedrouter.batches.SealedBatchState;
 import com.trustedrouter.batches.SealedJobFileException;
 import com.trustedrouter.batches.StoredSealedBatch;
 import com.trustedrouter.batches.UnsealedBatch;
+import com.trustedrouter.internal.AsyncRunner;
+import com.trustedrouter.internal.SingleSender;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.HttpUrl;
@@ -191,35 +199,95 @@ class ClientBatchesTest {
         assertThat(world.file()).hasBinaryContent(before);
     }
 
+    /** Code of the caller's that a call runs: it says that it has begun, and waits until it may go on. */
+    private static final class Waiting implements Runnable {
+        final CountDownLatch begun = new CountDownLatch(1);
+        final CountDownLatch goOn = new CountDownLatch(1);
+
+        @Override
+        public void run() {
+            begun.countDown();
+            try {
+                assertThat(goOn.await(20, TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+    }
+
+    private static UnsealedBatch unsealed(Iterable<BatchRequest> requests) {
+        return UnsealedBatch.builder().endpoint(World.ENDPOINT).model(World.MODEL).requests(requests).build();
+    }
+
+    /** The client's calls with the world's check of the sealing key, since the one of the client needs a library. */
+    private AsyncBatches sealing(AsyncBatches batches) throws ReflectiveOperationException {
+        Field runner = AsyncBatches.class.getDeclaredField("runner");
+        runner.setAccessible(true);
+        return new AsyncBatches(world.batches(), (AsyncRunner) runner.get(batches));
+    }
+
     /** A handler of the future runs while it is being cancelled. It lets the call go on, and waits for its end. */
     @Test
     void whoeverSeesTheFutureCancelledCanCountOnNothingMoreBeingSent() throws Exception {
-        CountDownLatch reading = new CountDownLatch(1);
-        CountDownLatch goOn = new CountDownLatch(1);
-        CompletableFuture<Void> left = new CompletableFuture<>();
-        AtomicInteger taken = new AtomicInteger();
-        UnsealedBatch batch = UnsealedBatch.builder().endpoint(World.ENDPOINT).model(World.MODEL)
-                .requests(CreateTest.endedAtTheThird(taken, () -> {
-                    reading.countDown();
-                    try {
-                        goOn.await(20, TimeUnit.SECONDS);
-                    } catch (InterruptedException impossible) {
-                        throw new AssertionError(impossible);
-                    }
-                })).build();
-        CompletableFuture<JsonObject> future = client(call -> new Thread(() -> {
-            call.run();
-            left.complete(null);
-        }).start()).async().batches().createUnsealed(batch);
-        assertThat(reading.await(20, TimeUnit.SECONDS)).isTrue();
-        future.whenComplete((made, error) -> {
-            goOn.countDown();
-            left.join();
-        });
-        assertThat(future.cancel(false)).isTrue();
-        assertThat(left).isDone();
-        assertThat(taken).as("requests that were taken").hasValue(3);
-        assertThat(server.lines()).isEmpty();
+        for (boolean sealed : new boolean[] {true, false}) {
+            for (boolean waitsForTheNext : new boolean[] {true, false}) {
+                Waiting code = new Waiting();
+                AtomicInteger taken = new AtomicInteger();
+                Queue<BatchRequest> queue = CreateTest.queue();
+                Iterable<BatchRequest> requests = waitsForTheNext ? CreateTest.queued(queue, code)
+                        : CreateTest.endedAtTheThird(taken, code, World.requests(World.ORDERS).get(2));
+                CompletableFuture<Void> left = new CompletableFuture<>();
+                AsyncBatches batches = client(call -> new Thread(() -> {
+                    call.run();
+                    left.complete(null);
+                }).start()).async().batches();
+                CompletableFuture<?> future = sealed ? sealing(batches).create(world.orders().requests(requests).build())
+                        : batches.createUnsealed(unsealed(requests));
+                assertThat(code.begun.await(20, TimeUnit.SECONDS)).isTrue();
+                future.whenComplete((made, error) -> {
+                    code.goOn.countDown();
+                    left.join();
+                });
+                assertThat(future.cancel(false)).isTrue();
+                assertThat(left).isDone();
+                assertThat(queue).as("requests that were left").hasSize(3);
+                assertThat(taken).as("requests that were taken").hasValue(waitsForTheNext ? 0 : 3);
+                assertThat(server.lines()).isEmpty();
+                assertThat(world.gateway.asked).isEmpty();
+                assertThat(world.names()).isEmpty();
+            }
+        }
+    }
+
+    /** The code that gives the requests waits for another call, which the executor runs on the very same thread. */
+    @Test
+    void aCallCanBeCancelledAfterAnotherOneHasEndedOnItsThread() throws Exception {
+        Path earlier = world.sealed("earlier.json", World.ORDERS, null, null, null).job().getJobFile();
+        Set<String> names = world.names();
+        for (boolean sealed : new boolean[] {true, false}) {
+            ThreadPoolExecutor one = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new SynchronousQueue<>(),
+                    new ThreadPoolExecutor.CallerRunsPolicy());
+            AsyncBatches batches = client(one).async().batches();
+            Waiting code = new Waiting();
+            Queue<BatchRequest> queue = CreateTest.queue();
+            Iterable<BatchRequest> requests = CreateTest.queued(queue, () -> {
+                CompletableFuture<AsyncSealedBatchJob> other = batches.open(earlier);
+                assertThat(other).as("it ran here").isDone();
+                assertThat(other.join().getJobFile()).isEqualTo(earlier);
+                code.run();
+            });
+            CompletableFuture<?> future = sealed ? sealing(batches).create(world.orders().requests(requests).build())
+                    : batches.createUnsealed(unsealed(requests));
+            assertThat(code.begun.await(20, TimeUnit.SECONDS)).isTrue();
+            assertThat(future.cancel(false)).isTrue();
+            code.goOn.countDown();
+            one.shutdown();
+            assertThat(one.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+            assertThat(queue).as("requests that were left").hasSize(3);
+            assertThat(server.lines()).isEmpty();
+            assertThat(world.gateway.asked).isEmpty();
+            assertThat(world.names()).isEqualTo(names);
+        }
     }
 
     @Test
@@ -229,7 +297,7 @@ class ClientBatchesTest {
             Path file = world.file(interrupt + ".json");
             byte[] before = Files.readAllBytes(file);
             CountDownLatch arrived = new CountDownLatch(1);
-            CompletableFuture<Boolean> left = new CompletableFuture<>();
+            CompletableFuture<Throwable> left = new CompletableFuture<>();
             server.instead = request -> {
                 arrived.countDown();
                 return new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE);
@@ -237,12 +305,12 @@ class ClientBatchesTest {
             int sent = server.requests().size();
             AsyncBatches batches = client(call -> new Thread(() -> {
                 call.run();
-                left.complete(Thread.currentThread().isInterrupted());
+                left.complete(catchThrowable(SingleSender::requireRunning));
             }).start()).async().batches();
             CompletableFuture<AsyncSealedBatchJob> future = batches.create(file);
             assertThat(arrived.await(20, TimeUnit.SECONDS)).isTrue();
             assertThat(future.cancel(interrupt)).isTrue();
-            assertThat(got(left)).as("the thread is left interrupted").isFalse();
+            assertThat(got(left)).as("the end of the call is left on its thread").isNull();
             assertThat(server.requests()).hasSize(sent + 1);
             assertThat(file).hasBinaryContent(before);
             server.instead = request -> null;

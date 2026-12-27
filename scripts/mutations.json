@@ -1683,10 +1683,10 @@
     "group": "batches"
   },
   {
-    "id": "job-creator-ended-before-requests",
-    "file": "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
-    "before": "        machine.requireRunning(); // the requests may come from something that can be read only once\n",
-    "after": "",
+    "id": "request-source-before-the-first-call",
+    "file": "src/main/java/com/trustedrouter/internal/batches/RequestSource.java",
+    "before": "        SingleSender.requireRunning();\n        this.items = given.iterator();",
+    "after": "        this.items = given.iterator();",
     "test": "com.trustedrouter.internal.batches.CreateTest.anInterruptWhileTheLibraryIsLookedForLeavesTheRequestsUntouched",
     "group": "batches"
   },
@@ -2373,8 +2373,8 @@
   {
     "id": "job-reader-ended-while-opening",
     "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
-    "before": "        machine.requireRunning();\n        StrictJson",
-    "after": "        StrictJson",
+    "before": "        machine.requireRunning();\n        // The caller gets the text",
+    "after": "        // The caller gets the text",
     "test": "com.trustedrouter.internal.batches.JobReadsTest.anInterruptWhileAnAnswerIsOpenedGivesNothingOfIt",
     "group": "batches"
   },
@@ -2766,7 +2766,7 @@
     "id": "disk-owner-only",
     "file": "src/main/java/com/trustedrouter/internal/batches/Disk.java",
     "before": "fromString(\"rw-------\")",
-    "after": "fromString(\"rw-r--r--\")",
+    "after": "fromString(\"rwxrwxrwx\")",
     "test": "com.trustedrouter.internal.batches.DiskTest.aNewFileHasOnlyAPrivateNameUntilItIsWholeAndSynced",
     "group": "batches"
   },
@@ -2821,8 +2821,8 @@
   {
     "id": "disk-folder-sync",
     "file": "src/main/java/com/trustedrouter/internal/batches/Disk.java",
-    "before": "                    syncFolder(folder);\n",
-    "after": "",
+    "before": "syncFolder(folder);",
+    "after": "folder.size();",
     "test": "com.trustedrouter.internal.batches.DiskTest.aFolderIsSyncedWhereTheSystemCanAndAnyOtherFailureIsHandedOn",
     "group": "batches"
   },
@@ -3893,8 +3893,8 @@
   {
     "id": "api-answers-json",
     "file": "src/main/java/com/trustedrouter/internal/batches/ApiAnswers.java",
-    "before": "if (document == null)",
-    "after": "if (false)",
+    "before": "            throw refused(\"not_json\", what);",
+    "after": "            return JsonNull.INSTANCE;",
     "test": "com.trustedrouter.internal.batches.FormatRulesTest.anAnswerIsReadForItsSizeThenItsBytesThenItsJson",
     "group": "batches"
   },
@@ -4013,8 +4013,8 @@
   {
     "id": "strict-json-values",
     "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
-    "before": " || ++values > maxValues",
-    "after": "",
+    "before": "if (++values > maxValues)",
+    "after": "if (++values < 0)",
     "test": "com.trustedrouter.internal.batches.StrictJsonTest.depthAndTheNumberOfValuesAreBounded",
     "group": "batches"
   },
@@ -5049,10 +5049,10 @@
     "group": "batches"
   },
   {
-    "id": "job-creator-ended-between-requests",
-    "file": "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
-    "before": "                machine.requireRunning();\n                int index = sizes.size();",
-    "after": "                int index = sizes.size();",
+    "id": "request-source-after-a-request",
+    "file": "src/main/java/com/trustedrouter/internal/batches/RequestSource.java",
+    "before": "        RequestItem item = items.next();\n        SingleSender.requireRunning();\n",
+    "after": "        RequestItem item = items.next();\n",
     "test": "com.trustedrouter.internal.batches.CreateTest.aCallThatIsEndedWhileItsRequestsAreReadTakesNoMoreOfThem",
     "group": "batches"
   },
@@ -5075,8 +5075,8 @@
   {
     "id": "plain-batches-ended-between-requests",
     "file": "src/main/java/com/trustedrouter/internal/batches/PlainBatches.java",
-    "before": "            SingleSender.requireRunning(); // the caller's own code can have taken long to give it\n",
-    "after": "",
+    "before": "for (RequestSource source = new RequestSource(requests); source.hasNext(); ) {\n            RequestItem item = source.next();",
+    "after": "for (RequestItem item : requests) {",
     "test": "com.trustedrouter.internal.batches.UnsealedBatchesTest.aCallThatIsEndedWhileItsRequestsAreReadTakesNoMoreOfThemAndSendsNothing",
     "group": "batches"
   },
@@ -5155,8 +5155,8 @@
   {
     "id": "trusted-router-async-client-stream-of-nobody",
     "file": "src/main/java/com/trustedrouter/TrustedRouterAsyncClient.java",
-    "before": "            token.cancel(); // Nobody gets what the call gave, and a stream would stay open.\n",
-    "after": "",
+    "before": "if (!given) { token.cancel(); }",
+    "after": "if (!given && false) { token.cancel(); }",
     "test": "com.trustedrouter.AsyncCancelTest.aStreamThatNobodyGetsIsClosed",
     "group": "batches"
   },
@@ -5187,7 +5187,7 @@
   {
     "id": "job-reader-proof-too-large",
     "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
-    "before": "        ApiAnswers.requireSize(reply.body(), limit, \"read answer\");\n",
+    "before": "if (refused.getReason().equals(ApiAnswers.TOO_LARGE)) { throw refused; }",
     "after": "",
     "test": "com.trustedrouter.internal.batches.CreateAnswersTest.withTheBodyGoneAReadThatIsTooLargeLeavesTheOutcomeOpen",
     "group": "batches"
@@ -5302,6 +5302,270 @@
     "before": "\"CreateAnswer[\" + kind + ']'",
     "after": "\"CreateAnswer[\" + kind + signed + ']'",
     "test": "com.trustedrouter.internal.batches.ShownTypesTest.whatHoldsSomethingOfARequestOrAnAnswerShowsNoneOfIt",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "if (memory > maxMemory)",
+    "after": "if (false)",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory-exact",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "if (memory > maxMemory)",
+    "after": "if (memory >= maxMemory)",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory-of-a-value",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "        take(VALUE);\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory-of-a-container",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "            take(CONTAINER);\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory-of-a-member",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "        take(MEMBER);\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory-of-a-number",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "        take(at - start);\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory-of-a-text",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "take(plain ? at - start : (long) DECODED_BYTE * (at - start));",
+    "after": "take(at - start);",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory-of-a-plain-text",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "take(plain ? at - start : (long) DECODED_BYTE * (at - start));",
+    "after": "if (!plain) { take((long) DECODED_BYTE * (at - start)); }",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory-of-an-escape",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "            take((long) DECODED_BYTE * (at - start + 1)); // with the character that the escape stands for\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-half-of-the-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "Runtime.getRuntime().maxMemory() / 2;",
+    "after": "Runtime.getRuntime().maxMemory();",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-memory-of-every-text",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "return read(raw, MAX_VALUES, MAX_MEMORY);",
+    "after": "return read(raw, MAX_VALUES, Long.MAX_VALUE);",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-depth-said",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "if (open.size() >= MAX_DEPTH) { throw new TooMuch(); }",
+    "after": "if (open.size() >= MAX_DEPTH) { throw new NotJson(); }",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.aTextOverALimitIsToldFromOneThatIsNoJson",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-values-said",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "if (++values > maxValues) { throw new TooMuch(); }",
+    "after": "if (++values > maxValues) { throw new NotJson(); }",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.aTextOverALimitIsToldFromOneThatIsNoJson",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-end-said",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "if (at >= raw.length) { throw new NotJson(); }\n        if (++values",
+    "after": "if (at >= raw.length) { throw new TooMuch(); }\n        if (++values",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.aTextOverALimitIsToldFromOneThatIsNoJson",
+    "group": "batches"
+  },
+  {
+    "id": "api-answers-over-the-reader",
+    "file": "src/main/java/com/trustedrouter/internal/batches/ApiAnswers.java",
+    "before": "throw refused(TOO_LARGE, what + \" has more values, or more levels of them, than are read here\");",
+    "after": "throw refused(\"not_json\", what);",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.answersThatCannotBeReadAreRefused",
+    "group": "batches"
+  },
+  {
+    "id": "api-answers-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/ApiAnswers.java",
+    "before": "StrictJson.MAX_VALUES, StrictJson.MAX_MEMORY)",
+    "after": "StrictJson.MAX_VALUES, Long.MAX_VALUE)",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.answersThatCannotBeReadAreRefused",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-opened-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "StrictJson.MAX_MEMORY - plaintext.length",
+    "after": "StrictJson.MAX_MEMORY",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.anAnswerWhoseValuesWouldTakeTooMuchMemoryIsGivenAsItsTextAlone",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-own-key-asked-for-an-answer-that-is-read",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "        return new SealedBatchResults(finished.answers.size(),\n",
+    "after": "        opened(finished.answers.get(0), job.view, opener);\n        return new SealedBatchResults(finished.answers.size(),\n",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.aResultKeyKeptElsewhereIsAskedOnlyForAnAnswerThatIsOpened",
+    "group": "batches"
+  },
+  {
+    "id": "evidence-detail-before-the-own-key",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Evidence.java",
+    "before": "if (!view.isSigned(message, Values.decode(Json.text(value.get(\"sig\")), \"sig\"))) {\n            throw refused(\"detail_signature\"",
+    "after": "if (false) {\n            throw refused(\"detail_signature\"",
+    "test": "com.trustedrouter.internal.batches.CreateAnswersTest.aResultKeyThatIsKeptElsewhereIsAskedOnceForADetailThatIsGenuine",
+    "group": "batches"
+  },
+  {
+    "id": "sealed-batch-results-cause",
+    "file": "src/main/java/com/trustedrouter/batches/SealedBatchResults.java",
+    "before": "throw new IllegalStateException(\"the reading has ended\", failure);",
+    "after": "throw new IllegalStateException(\"the reading has ended\");",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.aCheckedExceptionThatAKeyDoesNotDeclareIsTheCauseOfEachLaterError",
+    "group": "batches"
+  },
+  {
+    "id": "request-source-before-each-look",
+    "file": "src/main/java/com/trustedrouter/internal/batches/RequestSource.java",
+    "before": "        SingleSender.requireRunning();\n        boolean more = items.hasNext();",
+    "after": "        boolean more = items.hasNext();",
+    "test": "com.trustedrouter.internal.batches.CreateTest.aCallThatIsEndedWhileItWaitsForARequestLeavesItInItsQueue",
+    "group": "batches"
+  },
+  {
+    "id": "request-source-after-each-look",
+    "file": "src/main/java/com/trustedrouter/internal/batches/RequestSource.java",
+    "before": "items.hasNext();\n        SingleSender.requireRunning();\n",
+    "after": "items.hasNext();\n",
+    "test": "com.trustedrouter.internal.batches.CreateTest.aCallThatIsEndedWhileItWaitsForARequestLeavesItInItsQueue",
+    "group": "batches"
+  },
+  {
+    "id": "job-creator-request-source",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
+    "before": "for (RequestSource source = new RequestSource(given); source.hasNext(); ) {\n                RequestItem item = source.next();",
+    "after": "for (RequestItem item : given) {",
+    "test": "com.trustedrouter.internal.batches.CreateTest.aCallThatIsEndedWhileItWaitsForARequestLeavesItInItsQueue",
+    "group": "batches"
+  },
+  {
+    "id": "trusted-router-async-client-call-around",
+    "file": "src/main/java/com/trustedrouter/TrustedRouterAsyncClient.java",
+    "before": "if (outer == null) {",
+    "after": "if (outer == null || true) {",
+    "test": "com.trustedrouter.internal.batches.ClientBatchesTest.aCallCanBeCancelledAfterAnotherOneHasEndedOnItsThread",
+    "group": "batches"
+  },
+  {
+    "id": "trusted-router-async-client-nothing-left-on-the-thread",
+    "file": "src/main/java/com/trustedrouter/TrustedRouterAsyncClient.java",
+    "before": "                    Transport.clearCancellation();\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.ClientBatchesTest.aCancelledFutureSendsNothingMoreAndItsThreadGoesOnAsItWas",
+    "group": "batches"
+  },
+  {
+    "id": "trusted-router-async-client-call-first-on-its-own-thread",
+    "file": "src/main/java/com/trustedrouter/TrustedRouterAsyncClient.java",
+    "before": "                token.cancel();\n                completeExceptionally(new CancellationException());\n",
+    "after": "                completeExceptionally(new CancellationException());\n                token.cancel();\n",
+    "test": "com.trustedrouter.AsyncCancelTest.aFutureIsNotSeenCancelledBeforeItsCallIs",
+    "group": "batches"
+  },
+  {
+    "id": "attestation-hardware-models-and-no-other",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Attestation.java",
+    "before": "\"GCP_AMD_SEV\", \"GCP_AMD_SEV_ES\", \"GCP_INTEL_TDX\"",
+    "after": "\"GCP_AMD_SEV\", \"GCP_AMD_SEV_ES\", \"GCP_INTEL_TDX\", \"GCP_AMD_SEV_SNP\"",
+    "test": "com.trustedrouter.internal.batches.SealingStepsTest.theProductionPolicyIsTheOneOfTheSharedVectors",
+    "group": "batches"
+  },
+  {
+    "id": "create-errors-too-large",
+    "file": "src/main/java/com/trustedrouter/internal/batches/CreateErrors.java",
+    "before": " Where large answers are \"\n            + \"expected, make smaller batches.",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.CreateAnswersTest.anAnswerThatIsTooLargeIsToldWithTheLimitsAndWhatHelps",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-values-of-the-largest-read",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "static final int MAX_VALUES = 1_000_000;",
+    "after": "static final int MAX_VALUES = 400_000;",
+    "test": "com.trustedrouter.internal.batches.PoolCreateTest.anOrderWithARunForEachOfItsManyRequestsIsWithinEveryLimitOfARead",
+    "group": "batches"
+  },
+  {
+    "id": "schema-summary-of-the-largest-read",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Schema.java",
+    "before": "static final int MAX_SUMMARY_BYTES = 4 * 1024 * 1024;",
+    "after": "static final int MAX_SUMMARY_BYTES = 2 * 1024 * 1024;",
+    "test": "com.trustedrouter.internal.batches.PoolCreateTest.anOrderWithARunForEachOfItsManyRequestsIsWithinEveryLimitOfARead",
+    "group": "batches"
+  },
+  {
+    "id": "disk-cleanup-that-fails",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Disk.java",
+    "before": "            // It is gone already, or it stays under its private name.\n            return;",
+    "after": "            throw new java.io.UncheckedIOException(left);",
+    "test": "com.trustedrouter.internal.batches.CreateFilesTest.whatACleanupLeavesThatFailsHasAPrivateNameAndCanHoldTheSeed",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-ended-while-checking",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "job.view, machine::requireRunning);",
+    "after": "job.view);",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.anInterruptEndsTheCheckOfTheSignatures",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-ended-while-proving",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "                SingleSender.requireRunning(); // there can be many, and none that is genuine\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.anInterruptEndsTheCheckOfTheSignatures",
     "group": "batches"
   }
 ]

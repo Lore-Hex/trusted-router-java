@@ -3,6 +3,8 @@ package com.trustedrouter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.trustedrouter.errors.InternalException;
+import com.trustedrouter.internal.SingleSender;
 import com.trustedrouter.requests.ChatRequest;
 import java.io.IOException;
 import java.io.InputStream;
@@ -72,6 +74,29 @@ final class AsyncCancelTest {
         assertThat(catchThrowable(future::join)).isInstanceOf(CancellationException.class);
         assertThat(future.cancel(false)).as("once more").isTrue();
         assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    /** The call ends when the thread that cancels it has decided to, and has not come to the call yet. */
+    @Test
+    void aFutureIsNotSeenCancelledBeforeItsCallIs() throws Exception {
+        CountDownLatch answer = new CountDownLatch(1);
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) throws InterruptedException {
+                answer.await(20, TimeUnit.SECONDS);
+                return new MockResponse().setBody("{\"data\":[]}");
+            }
+        });
+        CompletableFuture<?> future = client().models();
+        CompletableFuture<Throwable> seen = new CompletableFuture<>();
+        future.whenComplete((models, error) -> seen.complete(catchThrowable(SingleSender::requireRunning)));
+        assertThat(((TrustedRouterAsyncClient.CancellableFuture<?>) future).cancelsTheCall()).isTrue();
+        answer.countDown();
+        left.get(20, TimeUnit.SECONDS);
+        assertThat(future.isCancelled()).isTrue();
+        assertThat(seen.get(20, TimeUnit.SECONDS)).isInstanceOfSatisfying(InternalException.class,
+                error -> assertThat(error.getStatusCode()).isEqualTo(499));
+        assertThat(cancelled).hasValue(1);
     }
 
     @Test

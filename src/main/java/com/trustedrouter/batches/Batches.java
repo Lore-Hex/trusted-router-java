@@ -21,10 +21,12 @@ import java.util.Iterator;
  * <p><b>The job file is the job.</b> {@code create} writes it, and the sealed body beside it, before it sends the
  * batch. For a result key that the library made it holds the key's private seed in the clear: whoever has the file can
  * read the answers, and without it nobody can. On Linux and macOS the library makes both files readable by their owner
- * only. Windows and some file systems do not keep that mode, so keep them there in a folder that only you can read. A
- * call or a process that is broken off can leave a temporary file beside the two, whose name begins with a dot and ends
- * with {@code .tmp}: it can hold all that the job file holds, the seed too. Let one program at a time work on a job
- * file: nothing locks it for the others.
+ * only. Windows and some file systems do not keep that mode, so keep them there in a folder that only you can read. Let
+ * one program at a time work on a job file: nothing locks it for the others.
+ *
+ * <p>An interrupted write or a failed cleanup can leave temporary files in the job's folder, even if the job file never
+ * got its name, and also when the call went well. When you clear the seed, look for every file like {@code
+ * .orders-2026-12.sealed.json.<hex>.tmp}: each can hold all that the job file holds, the seed too.
  *
  * <p>Making a new sealed batch needs one more library in the application, {@code dev.sigstore:sigstore-java:2.4.0}, for
  * the signature of the custody list. Everything else works without it. On Android a new sealed batch cannot be made for
@@ -96,9 +98,9 @@ public final class Batches {
      * answer, and TrustedRouter may be able to see them through its account with that provider.
      *
      * <p>The library gets the sealing key and checks it, seals, writes the job file and the sealed body beside it
-     * (its name with {@code .body}), sends the create, checks the signed receipt, marks the job file accepted and
-     * removes the stored body. If a check of the key fails ({@link SealedBatchException.SealingKeyException}),
-     * neither file gets its name, and no batch is sent.
+     * (its name with {@code .body}), sends the create, checks the signed receipt, marks the job file accepted, and
+     * then removes the stored body if it can. If a check of the key fails ({@link
+     * SealedBatchException.SealingKeyException}), neither file gets its name, and no batch is sent.
      *
      * <p>After no answer, and after most answers that settle nothing, the create is sent again, the same bytes, if the
      * batch's {@code timeout} allows. When its outcome stays unknown, {@link SealedCreateUncertainException} says that

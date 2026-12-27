@@ -45,10 +45,9 @@ final class JobCreator {
         private final List<String> customIds = new ArrayList<>();
         private long held;
 
-        /** Goes through the caller's requests once, and no further when the call is ended from outside. */
-        Requests(Iterable<RequestItem> given, Machine machine) throws IOException {
-            for (RequestItem item : given) {
-                machine.requireRunning();
+        Requests(Iterable<RequestItem> given) throws IOException {
+            for (RequestSource source = new RequestSource(given); source.hasNext(); ) {
+                RequestItem item = source.next();
                 int index = sizes.size();
                 if (index >= Header.MAX_REQUESTS) {
                     throw invalid("more than " + Header.MAX_REQUESTS + " requests", null);
@@ -222,8 +221,7 @@ final class JobCreator {
         JobFile.Replaces replaced = replaces == null ? null : replaceable(replaces);
         checker.ready();
         JobFile.ResultKey resultKey = resultKey(batch.resultKey);
-        machine.requireRunning(); // the requests may come from something that can be read only once
-        Requests requests = new Requests(batch.requests, machine);
+        Requests requests = new Requests(batch.requests);
         Draft draft = new Draft(owner, endpoint, model, pool, resultKey, requests, Hpke.randomBytes(machine.random(), 16));
         draft.requireFitting();
 

@@ -5,7 +5,6 @@ import com.google.gson.JsonObject;
 import com.trustedrouter.errors.InternalException;
 import com.trustedrouter.errors.InvalidResponseException;
 import com.trustedrouter.errors.TrustedRouterException;
-import com.trustedrouter.internal.SingleSender;
 import com.trustedrouter.internal.Transport;
 import com.trustedrouter.internal.WireShape;
 import java.io.ByteArrayOutputStream;
@@ -50,8 +49,8 @@ final class PlainBatches {
         out.write(start, 0, start.length - 1);
         out.writeBytes(Bytes.ascii(",\"requests\":["));
         int index = 0;
-        for (RequestItem item : requests) {
-            SingleSender.requireRunning(); // the caller's own code can have taken long to give it
+        for (RequestSource source = new RequestSource(requests); source.hasNext(); ) {
+            RequestItem item = source.next();
             if (item == null) { throw refused(index, " is null"); }
             if (item.text == null && !item.tooLong) { throw refused(index, " has a body that JSON cannot say"); }
             if (item.tooLong || out.size() + (index == 0 ? 2L : 3L) + item.text.length > CreateBody.MAX_BYTES) {

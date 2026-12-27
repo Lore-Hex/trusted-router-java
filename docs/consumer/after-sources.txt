@@ -115,6 +115,7 @@ com/trustedrouter/internal/batches/PoolTerms.java
 com/trustedrouter/internal/batches/ProductionChecker.java
 com/trustedrouter/internal/batches/RecipientChecker.java
 com/trustedrouter/internal/batches/RequestItem.java
+com/trustedrouter/internal/batches/RequestSource.java
 com/trustedrouter/internal/batches/ReturnedAnswer.java
 com/trustedrouter/internal/batches/Schema.java
 com/trustedrouter/internal/batches/SealBlock.java

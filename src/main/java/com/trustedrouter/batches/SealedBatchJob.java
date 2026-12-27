@@ -12,6 +12,12 @@ import java.time.Duration;
  * another one by now, the call ends with {@link SealedJobFileException}. Interrupting the thread ends a call
  * that is using the network, with {@link com.trustedrouter.errors.InternalException} and the status 499, and
  * nothing more is sent for it after that. A result key of yours that it is waiting for runs until it returns.
+ *
+ * <p>The answer to a read is held in memory while it is checked, and that of a finished job has all its answers. It may
+ * be as large as a quarter of the memory that this Java process may use, and 2 GiB at most. It may have 1,000,000
+ * values in 1,000 nested levels, which by a cautious estimate take no more than half of that memory. An answer over one
+ * of these limits ends the call with {@link SealedFormatException} and the reason {@code too_large}. If the process may
+ * use less than 8 GiB, more memory ({@code -Xmx}) can help. Where you expect large answers, make smaller batches.
  */
 public final class SealedBatchJob {
     static final Duration READ_TIMEOUT = Duration.ofSeconds(60);
@@ -61,7 +67,7 @@ public final class SealedBatchJob {
     public SealedBatchState getState() throws IOException { return opened.state(); }
 
     /**
-     * Reads the job, for at most 60 seconds: see {@link #refresh(Duration)}.
+     * Reads the job, with 60 seconds in which a further read may start: see {@link #refresh(Duration)}.
      *
      * @return what the read found
      * @throws SealedBatchReadException when no usable answer came
@@ -109,7 +115,8 @@ public final class SealedBatchJob {
     public SealedBatchStatus await(Duration timeout) throws IOException { return opened.awaitEnd(timeout); }
 
     /**
-     * Reads the answers of the finished job, for at most 60 seconds: see {@link #results(Duration)}.
+     * Reads the answers of the finished job, with 60 seconds in which a further read may start: see
+     * {@link #results(Duration)}.
      *
      * @return the answers in the order of the requests
      * @throws SealedBatchReadException when the job has not ended, or no usable answer came
@@ -123,10 +130,6 @@ public final class SealedBatchJob {
      * Reads every answer of the finished job. The signed summary and the whole set of answers have passed
      * their checks when this returns. Each answer is opened when it is handed out: {@link
      * SealedBatchResults} says what happens when one does not open.
-     *
-     * <p>The whole read is held in memory while it is checked. One that is larger than a quarter of the
-     * memory that this Java process may use ends with {@link SealedFormatException} and the reason
-     * {@code too_large}: give the process more ({@code -Xmx}) and ask again.
      *
      * @param timeout the time within which a further read may start. It holds back no first one, and cuts none
      *     short

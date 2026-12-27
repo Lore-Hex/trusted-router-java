@@ -325,6 +325,38 @@ final class StandInGateway implements Gateway {
         return finished(job, summaryOf(job), answersOf(job));
     }
 
+    /** What a client reads of an answer has these limits. */
+    enum Limit { BYTES, LEVELS, VALUES }
+
+    private static int valuesOf(JsonElement value) {
+        int count = 1;
+        if (value instanceof JsonArray list) {
+            for (JsonElement one : list) { count += valuesOf(one); }
+        } else if (value instanceof JsonObject object) {
+            for (String name : object.keySet()) { count += valuesOf(object.get(name)); }
+        }
+        return count;
+    }
+
+    /** This answer to a read, brought to a limit, or as little over it as can be. What it said before is all in it. */
+    Reply atLimit(Limit limit, boolean over, JsonObject answer) {
+        int more = over ? 1 : 0;
+        JsonArray unknown = new JsonArray();
+        if (limit == Limit.LEVELS) {
+            for (int level = 2; level < StrictJson.MAX_DEPTH + more; level++) {
+                JsonArray outer = new JsonArray();
+                outer.add(unknown);
+                unknown = outer;
+            }
+        } else if (limit == Limit.VALUES) {
+            for (int count = valuesOf(answer) + 1; count < StrictJson.MAX_VALUES + more; count++) { unknown.add(0); }
+        }
+        answer.add("unknown", unknown);
+        Reply reply = reply(200, answer);
+        readLimit = limit == Limit.BYTES ? reply.body().length - more : 1 << 26;
+        return reply;
+    }
+
     static JsonObject finished(Job job, JsonObject summary, JsonArray answers) {
         JsonObject batch = batch(job, "completed");
         batch.add("final", summary);

@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Queue;
 import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
@@ -195,17 +196,24 @@ class UnsealedBatchesTest {
                 InternalException.class, error -> assertThat(error.getStatusCode()).isEqualTo(502));
     }
 
-    @Test
-    void aCallThatIsEndedWhileItsRequestsAreReadTakesNoMoreOfThemAndSendsNothing() {
-        AtomicInteger taken = new AtomicInteger();
-        UnsealedBatch endless = batch()
-                .requests(CreateTest.endedAtTheThird(taken, () -> Thread.currentThread().interrupt())).build();
-        Throwable thrown = catchThrowable(() -> batches(options()).createUnsealed(endless));
+    private void ended(Iterable<BatchRequest> requests) {
+        Throwable thrown = catchThrowable(() -> batches(options()).createUnsealed(batch().requests(requests).build()));
         assertThat(Thread.interrupted()).isTrue();
         assertThat(thrown).isInstanceOfSatisfying(InternalException.class,
                 error -> assertThat(error.getStatusCode()).isEqualTo(499));
-        assertThat(taken).hasValue(3);
         assertThat(server.getRequestCount()).isZero();
+    }
+
+    @Test
+    void aCallThatIsEndedWhileItsRequestsAreReadTakesNoMoreOfThemAndSendsNothing() {
+        AtomicInteger taken = new AtomicInteger();
+        ended(CreateTest.endedAtTheThird(taken, () -> Thread.currentThread().interrupt(), null));
+        assertThat(taken).hasValue(3);
+        Queue<BatchRequest> queue = CreateTest.queue();
+        ended(CreateTest.queued(queue, () -> Thread.currentThread().interrupt()));
+        assertThat(queue).hasSize(3);
+        Thread.currentThread().interrupt();
+        ended(() -> { throw new AssertionError("they were asked for"); });
     }
 
     // --- what is refused before anything is sent ------------------------------------------------------------------------

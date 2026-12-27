@@ -32,6 +32,7 @@ import com.trustedrouter.batches.SealedFormatException;
 import com.trustedrouter.batches.SealedJobFileException;
 import com.trustedrouter.errors.InternalException;
 import com.trustedrouter.internal.SingleSender.Reply;
+import com.trustedrouter.internal.batches.StandInGateway.Limit;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
@@ -260,6 +261,19 @@ class JobReadsTest {
         refused("too_large", "read answer exceeds 100 bytes", "", () -> given.job().refresh());
         gateway.readAnswers.add(always(Reply.answer(200, null, new byte[101])));
         refused("too_large", "read answer exceeds 100 bytes", "", () -> given.job().results());
+        String more = " answer has more values, or more levels of them, than are read here";
+        for (Limit limit : List.of(Limit.LEVELS, Limit.VALUES)) {
+            for (boolean over : new boolean[] {false, true, true}) {
+                gateway.readAnswers.add((body, view) -> gateway.atLimit(limit, over, running(given.batch())));
+            }
+            assertThat(given.job().refresh().isReceiptVerified()).as(limit.name()).isTrue();
+            refused("too_large", more, "", () -> given.job().refresh());
+            refused("too_large", more, "", () -> given.job().results());
+            byte[] saved = gateway.atLimit(limit, true, gateway.finished(given.batch())).body();
+            refused("too_large", more, "", () -> given.job().verify(saved));
+        }
+        gateway.readAnswers.add((body, view) -> Reply.answer(200, null, StrictJsonTest.overTheMemory()));
+        refused("too_large", more, "", () -> given.job().refresh());
     }
 
     // --- the gateway says no --------------------------------------------------------------------------------------------
@@ -432,6 +446,25 @@ class JobReadsTest {
         Thread.currentThread().interrupt();
         cancelled(() -> given.job().results());
         assertThat(gateway.asked).hasSize(1);
+    }
+
+    /** It comes with the answer to the read, so only the check of the signatures can see it. */
+    @Test
+    void anInterruptEndsTheCheckOfTheSignatures() throws Exception {
+        World.Given given = world.accepted();
+        JsonObject finished = gateway.finished(given.batch());
+        JsonObject ofAnother = finished.deepCopy();
+        ofAnother.getAsJsonObject("final").addProperty("completed", 2);
+        for (JsonObject read : List.of(finished, ofAnother)) {
+            gateway.readAnswers.add((body, view) -> {
+                Thread.currentThread().interrupt();
+                return reply(200, read);
+            });
+        }
+        cancelled(given.job()::results);
+        // Its summary is not genuine, so each answer is looked at for what it proves.
+        cancelled(given.job()::refresh);
+        assertThat(gateway.asked).hasSize(2);
     }
 
     @Test
@@ -629,6 +662,37 @@ class JobReadsTest {
         }
     }
 
+    /**
+     * The values of the first answer would take a little less than half of the memory, but not together with its text.
+     * Those of the second would take more than all of it.
+     */
+    @Test
+    void anAnswerWhoseValuesWouldTakeTooMuchMemoryIsGivenAsItsTextAlone() throws Exception {
+        long memory = Runtime.getRuntime().maxMemory();
+        List<String> texts = new ArrayList<>();
+        // A zero in a list has two bytes of the text. It counts as 101, and really takes 84 or more.
+        for (long zeros : new long[] {memory / 2 / 102, memory / 80}) {
+            texts.add("{\"custom_id\":\"many\",\"response\":{\"all\":[" + "0,".repeat(Math.toIntExact(zeros)) + "0]}}");
+        }
+        texts.add("{\"custom_id\":\"few\"}");
+        World.Given given = world.accepted(world.sealed("many.json", List.of("{}", "{}", "{}"), null, null, null), true);
+        JsonArray answers = new JsonArray();
+        for (String text : texts) {
+            answers.add(StandInGateway.answerOf(given.batch(), answers.size(), given.batch().by, "", text,
+                    given.batch().view.parsed.resultPublic));
+        }
+        answersWith(finished(given.batch(), gateway.summaryOf(given.batch()), answers));
+        SealedBatchResults results = given.job().results();
+        for (String text : texts.subList(0, 2)) {
+            SealedBatchResult many = results.read();
+            assertThat(Arrays.equals(many.getPlaintext(), utf8(text))).isTrue();
+            assertThat(many.getCustomId()).isNull();
+            assertThat(many.getResponse()).isNull();
+        }
+        assertThat(results.read().getCustomId()).isEqualTo("few");
+        assertThat(results.read()).isNull();
+    }
+
     @Test
     void theAnswersOfAPoolOrderComeFromTheRunsThatItsSummaryKeeps() throws Exception {
         World.Given given = world.accepted(world.sealed("pool.json", World.ORDERS, new PoolTerms("85%", "24h", "cancel", null),
@@ -824,6 +888,30 @@ class JobReadsTest {
         assertThat(all(world.batches().open(world.file(), key).results())).hasSize(3);
     }
 
+    /** What nobody signed never comes to it, and a check of a read that was saved needs no key. */
+    @Test
+    void aResultKeyKeptElsewhereIsAskedOnlyForAnAnswerThatIsOpened() throws Exception {
+        KeptElsewhere key = new KeptElsewhere();
+        World.Given given = keptElsewhere(key);
+        StandInGateway.Job batch = given.batch();
+        JsonArray one = gateway.answersOf(batch);
+        one.set(2, StandInGateway.answerOf(batch, 2, other, "", "{}", batch.view.parsed.resultPublic));
+        answersWith(finished(batch, gateway.summaryOf(batch), one));
+        check(3, "answer_signature", () -> given.job().results());
+        answersWith(finished(batch, gateway.summaryOf(batch, other, Holder.AS_IT_IS), gateway.answersOf(batch)));
+        check(1, "summary_signature", () -> given.job().results());
+        given.job().refresh();
+        assertThat(given.job().verify(Holder.json(gateway.finished(batch))).getCount()).isEqualTo(3);
+        SealedBatchResults results = given.job().results();
+        assertThat(key.asked).isZero();
+        for (int opened = 1; opened <= 3; opened++) {
+            assertThat(results.read().getIndex()).isEqualTo(opened - 1);
+            assertThat(key.asked).isEqualTo(opened);
+        }
+        assertThat(results.read()).isNull();
+        assertThat(key.asked).isEqualTo(3);
+    }
+
     @Test
     void anInterruptBetweenTwoResultsEndsTheReadingBeforeTheNextAnswerIsOpened() throws Exception {
         KeptElsewhere key = new KeptElsewhere();
@@ -897,6 +985,24 @@ class JobReadsTest {
             }).job().results();
             assertThatThrownBy(odd::read).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("32 bytes");
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> T undeclared(Throwable thrown) throws T { throw (T) thrown; }
+
+    /** Kotlin's compiler lets a key throw what its interface does not declare. */
+    @Test
+    void aCheckedExceptionThatAKeyDoesNotDeclareIsTheCauseOfEachLaterError() throws Exception {
+        Exception own = new java.util.concurrent.TimeoutException("the key's own");
+        SealedBatchResults results = keptElsewhere(new KeptElsewhere() {
+            @Override
+            public byte[] decapsulate(byte[] enc) { throw JobReadsTest.<RuntimeException>undeclared(own); }
+        }).job().results();
+        assertThat(catchThrowable(results::read)).isSameAs(own);
+        for (int time = 0; time < 2; time++) {
+            assertThat(catchThrowable(results::read)).isExactlyInstanceOf(IllegalStateException.class).cause().isSameAs(own);
+        }
+        assertThat(results.iterator().hasNext()).isFalse();
     }
 
     /** What a caller's key gave is in no error, in no spelling. */
@@ -1047,29 +1153,32 @@ class JobReadsTest {
     /** Nobody has looked at it. That is told, and it is not said that nothing was found. */
     @Test
     void anAnswerAboutTheReplacedBatchThatIsTooLargeIsToldAsThat() throws Exception {
-        World.Given given = replacing(null, false);
-        String id = first.batch().view.batchId;
-        JsonObject large = running(first.batch());
-        large.addProperty("filler", "x".repeat(5000));
-        gateway.readLimit = Holder.json(large).length - 1;
-        gateway.readAnswers.addAll(List.of(always(reply(200, running(given.batch()))), always(reply(200, large))));
-        SealedBatchStatus status = given.job().refresh();
-        assertThat(status.getState()).isEqualTo(SealedBatchState.ACCEPTED);
-        assertThat(told(status.getReplaced())).isEqualTo("false true null");
-        assertThat(status.getReplaced().isAnswerTooLarge()).isTrue();
-        gateway.readAnswers.addAll(List.of(always(refuse(404, "not_found")), always(reply(200, large))));
-        SealedBatchException error = readError("not_found", Outcome.NOT_FOUND, " Whether the batch this job replaces (" + id
-                + ") was accepted is not known: the gateway's answer to a read of it by its id is larger than a quarter of the "
-                + "memory that this Java process may use, so nothing in it was looked at. Give the process more (-Xmx) and "
-                + "refresh() the job.", () -> given.job().refresh());
-        assertThat(error.getReplaced().isAnswerTooLarge()).isTrue();
-        assertThat(error.getMessage()).doesNotContain("Nothing that its epoch signed");
-        gateway.readLimit++;
-        gateway.readAnswers.addAll(List.of(always(reply(200, running(given.batch()))), always(reply(200, large))));
-        ReplacedBatch read = given.job().refresh().getReplaced();
-        assertThat(told(read)).isEqualTo("true true receipt");
-        assertThat(read.isAnswerTooLarge()).isFalse();
-        assertThat(read.toString()).endsWith(", evidence=receipt, answerTooLarge=false}");
+        for (Limit limit : Limit.values()) {
+            world = new World(Files.createDirectory(folder.resolve(limit.name())));
+            gateway = world.gateway;
+            World.Given given = replacing(null, false);
+            String id = first.batch().view.batchId;
+            StandInGateway.Answer own = always(reply(200, running(given.batch())));
+            StandInGateway.Answer large = (body, view) -> gateway.atLimit(limit, true, running(first.batch()));
+            gateway.readAnswers.addAll(List.of(own, large));
+            SealedBatchStatus status = given.job().refresh();
+            assertThat(status.getState()).isEqualTo(SealedBatchState.ACCEPTED);
+            assertThat(told(status.getReplaced())).as(limit.name()).isEqualTo("false true null");
+            assertThat(status.getReplaced().isAnswerTooLarge()).as(limit.name()).isTrue();
+            gateway.readAnswers.addAll(List.of(always(refuse(404, "not_found")), large));
+            SealedBatchException error = readError("not_found", Outcome.NOT_FOUND, " Whether the batch this job replaces (" + id
+                    + ") was accepted is not known: " + CreateErrors.TOO_LARGE, () -> given.job().refresh());
+            assertThat(error.getReplaced().isAnswerTooLarge()).isTrue();
+            assertThat(error).hasMessageEndingWith("make smaller batches.");
+            assertThat(error.getMessage()).doesNotContain("Nothing that its epoch signed");
+            gateway.readLimit = 1 << 26;
+            gateway.readAnswers.addAll(List.of(own,
+                    (body, view) -> gateway.atLimit(limit, false, running(first.batch()))));
+            ReplacedBatch read = given.job().refresh().getReplaced();
+            assertThat(told(read)).as(limit.name()).isEqualTo("true true receipt");
+            assertThat(read.isAnswerTooLarge()).isFalse();
+            assertThat(read.toString()).endsWith(", evidence=receipt, answerTooLarge=false}");
+        }
     }
 
     @Test

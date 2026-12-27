@@ -17,10 +17,12 @@ final class CreateErrors {
     private static final String MAY_EXIST = "The batch may exist and may be running. The job file is kept as it is with the "
             + "stored body: create it again from the job file (the same bytes), refresh it, or seal the requests again with "
             + "`replaces` (then a second batch may run and be charged beside the first).";
-    /** Of a batch whose answer nobody has looked at. */
-    static final String TOO_LARGE = "the gateway's answer to a read of it by its id is larger than a quarter of the memory "
-            + "that this Java process may use, so nothing in it was looked at. Give the process more (-Xmx) and refresh() the "
-            + "job";
+    /** Of a batch whose answer nobody has looked at: the limits, and what can be done about them. */
+    static final String TOO_LARGE = "the gateway's answer to a read of it by its id is over a limit of this library, so "
+            + "nothing in it was looked at. It may be as large as a quarter of the memory that this Java process may use, up "
+            + "to 2 GiB, and have 1,000,000 values in 1,000 nested levels that take half of that memory at most. If the "
+            + "process may use less than 8 GiB, more (-Xmx) can help: refresh() the job then. Where large answers are "
+            + "expected, make smaller batches.";
     /** What the gateway takes in a sealed Pool order, by the name that its answer has for the member. */
     private static final Map<String, String> TERMS = Map.of(
             "model", "A Pool order takes a grade as its model: \"advanced\", \"professional\" or \"efficient\", with or "
@@ -59,11 +61,11 @@ final class CreateErrors {
                 + "through. " + MAY_EXIST, refusalReason, jobFile, 409);
     }
 
-    /** The read that was to settle the outcome gave an answer over the limit. */
+    /** The read that was to settle the outcome gave an answer over a limit. */
     static SealedCreateException notRead(String before, String jobFile) {
         return new SealedCreateUncertainException(before + ". The batch may exist and may have run: " + TOO_LARGE
-                + " before you seal its requests again with `replaces`, or a second batch may run and be charged beside it. "
-                + "The library removes neither the job file nor the stored body", "too_large", jobFile, 200, null);
+                + " When its requests are sealed again with `replaces`, a second batch may run and be charged beside it. The "
+                + "library removes neither the job file nor the stored body", ApiAnswers.TOO_LARGE, jobFile, 200, null);
     }
 
     static SealedCreateException rejected(ApiAnswers.Detail detail, String jobFile) {

@@ -537,6 +537,9 @@ public final class TrustedRouterAsyncClient {
             if (future.isCancelled()) {
                 return;
             }
+            // The thread may be in another call already, whose own code waits for this one, when the executor runs a task
+            // on the thread that brings it. That call finds its token again afterwards, and can still be cancelled.
+            Transport.CancellationToken outer = Transport.currentCancellation();
             future.setRunner(Thread.currentThread());
             Transport.bindCancellation(token);
             try {
@@ -550,14 +553,18 @@ public final class TrustedRouterAsyncClient {
                 // Release the physical Call only after that entire supplier
                 // is done so future.cancel() can still close a stalled body.
                 token.clear();
-                Transport.clearCancellation();
+                if (outer == null) {
+                    Transport.clearCancellation();
+                } else {
+                    Transport.bindCancellation(outer);
+                }
                 future.clearRunner();
             }
         });
         return future;
     }
 
-    private static final class CancellableFuture<T> extends CompletableFuture<T> {
+    static final class CancellableFuture<T> extends CompletableFuture<T> {
         private final Transport.CancellationToken token;
         private Thread runner;
         private boolean interrupted;
@@ -569,7 +576,7 @@ public final class TrustedRouterAsyncClient {
             this.token = token;
         }
 
-        private synchronized boolean cancelsTheCall() {
+        synchronized boolean cancelsTheCall() {
             cancelled = cancelled || (!over && !isDone());
             return cancelled;
         }
@@ -582,11 +589,13 @@ public final class TrustedRouterAsyncClient {
         /** The runner itself calls it, with what the call gave or with its error. */
         private void end(T result, Throwable error) {
             if (!endsUncancelled()) {
+                // The token first here too: the thread that cancels the future may not have come to it yet.
+                token.cancel();
                 completeExceptionally(new CancellationException());
-            } else if (error == null ? complete(result) : completeExceptionally(new CompletionException(error))) {
                 return;
             }
-            token.cancel(); // Nobody gets what the call gave, and a stream would stay open.
+            boolean given = error == null ? complete(result) : completeExceptionally(new CompletionException(error));
+            if (!given) { token.cancel(); } // Nobody gets what the call gave, and a stream would stay open.
         }
 
         synchronized void setRunner(Thread value) { runner = value; }

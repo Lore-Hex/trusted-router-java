@@ -51,24 +51,27 @@ class ShownTypesTest {
             entry("internal.batches.SealingAnswer$Attested", "parts that show nothing"),
             entry("internal.batches.SpelledNumber", "a number of an answer: the JSON library writes one by its toString"));
 
-    /** These hold something of a request, an answer, a document or a key, and show none of it. */
-    private static List<Object> hiding() throws Exception {
+    /** These hold something of a request, an answer, a document or a key. This is all that each of them shows. */
+    private static Map<String, Object> hiding() throws Exception {
         byte[] bytes = Vectors.utf8(WORDS);
         JsonObject json = new JsonObject();
         json.addProperty(WORDS, WORDS);
         Constructor<?> answer = Class.forName(JobReader.class.getName() + "$Answer").getDeclaredConstructors()[0];
         answer.setAccessible(true);
-        return List.of(
-                answer.newInstance(Reply.answer(200, null, bytes), json),
-                new ApiAnswers.Detail(1, WORDS, WORDS),
-                new Attestation.Claims(new Attestation.Times(1, 2, null), WORDS, WORDS),
-                new CheckedRecipient(null, WORDS, new SealingEvidence(bytes, WORDS, bytes, bytes), null),
-                new CreateAnswer(CreateAnswer.Kind.STOPPED, WORDS, WORDS, WORDS, WORDS),
-                new CustodyList(1, 2, List.of(WORDS), WORDS),
-                new JobReader.Proof("receipt", WORDS),
-                new Sigstore.Signed(new HeldCertificate.Builder().commonName(WORDS).build().certificate(), 1),
-                new SealedBatchResult(1, WORDS, json, json, "", bytes),
-                new SealedBatchStatus("batch_1", SealedBatchState.ACCEPTED, WORDS, json, null, true, null, null));
+        return Map.ofEntries(
+                entry("Answer[200]", answer.newInstance(Reply.answer(200, null, bytes), json)),
+                entry("Detail[1]", new ApiAnswers.Detail(1, WORDS, WORDS)),
+                entry("Claims", new Attestation.Claims(new Attestation.Times(1, 2, null), WORDS, WORDS)),
+                entry("CheckedRecipient",
+                        new CheckedRecipient(null, WORDS, new SealingEvidence(bytes, WORDS, bytes, bytes), null)),
+                entry("CreateAnswer[STOPPED]", new CreateAnswer(CreateAnswer.Kind.STOPPED, WORDS, WORDS, WORDS, WORDS)),
+                entry("CustodyList", new CustodyList(1, 2, List.of(WORDS), WORDS)),
+                entry("Proof[receipt]", new JobReader.Proof("receipt", WORDS)),
+                entry("Signed",
+                        new Sigstore.Signed(new HeldCertificate.Builder().commonName(WORDS).build().certificate(), 1)),
+                entry("SealedBatchResult{index=1, run=9-1}", new SealedBatchResult(1, WORDS, json, json, "9-1", bytes)),
+                entry("SealedBatchStatus{id=batch_1, state=accepted, receiptVerified=true, summary=null, replaced=null}",
+                        new SealedBatchStatus("batch_1", SealedBatchState.ACCEPTED, WORDS, json, null, true, null, null)));
     }
 
     private static String name(Class<?> type) {
@@ -109,14 +112,14 @@ class ShownTypesTest {
             }
         }
         Set<String> known = new TreeSet<>(SHOWN.keySet());
-        for (Object one : hiding()) { assertThat(known.add(name(one.getClass()))).isTrue(); }
+        for (Object one : hiding().values()) { assertThat(known.add(name(one.getClass()))).isTrue(); }
         assertThat(found).hasSizeGreaterThan(20).isEqualTo(known);
     }
 
     @Test
     void whatHoldsSomethingOfARequestOrAnAnswerShowsNoneOfIt() throws Exception {
-        for (Object one : hiding()) {
-            assertThat(one.toString()).as(name(one.getClass())).isNotEmpty().doesNotContain(WORDS);
+        for (Map.Entry<String, Object> one : hiding().entrySet()) {
+            assertThat(one.getValue()).as(name(one.getValue().getClass())).hasToString(one.getKey());
         }
     }
 }

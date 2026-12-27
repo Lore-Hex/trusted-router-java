@@ -54,7 +54,7 @@ public final class AsyncSealedBatchJob {
     public CompletableFuture<SealedBatchState> getState() { return runner.run(job::getState); }
 
     /**
-     * Reads the job, for at most 60 seconds: see {@link SealedBatchJob#refresh(Duration)}.
+     * Reads the job, with 60 seconds in which a further read may start: see {@link SealedBatchJob#refresh(Duration)}.
      *
      * @return a future of what the read found
      */
@@ -78,7 +78,8 @@ public final class AsyncSealedBatchJob {
     public CompletableFuture<SealedBatchStatus> await(Duration timeout) { return runner.run(() -> job.await(timeout)); }
 
     /**
-     * Reads the answers of the finished job, for at most 60 seconds: see {@link SealedBatchJob#results(Duration)}.
+     * Reads the answers of the finished job, with 60 seconds in which a further read may start: see
+     * {@link SealedBatchJob#results(Duration)}.
      *
      * @return a future of the answers in the order of the requests
      */

@@ -121,8 +121,18 @@ final class FinishedJob {
         if (!view.isSigned(message, answer.signature)) { throw refused(3, "answer_signature", "", answer.index); }
     }
 
+    /** What a call does between two answers. */
+    interface Between {
+        void run() throws IOException;
+    }
+
     /** Checks 1 to 3 over the whole set. Nothing is opened, and nothing comes out before all have passed. */
     static FinishedJob check(ApiAnswers.FinishedRead read, BatchView view) throws IOException {
+        return check(read, view, () -> { });
+    }
+
+    /** The same for a call that can be ended meanwhile: with 50,000 answers, check 3 takes the JDK a minute or more. */
+    static FinishedJob check(ApiAnswers.FinishedRead read, BatchView view, Between between) throws IOException {
         Checked checked = checkSummary(read.summary, view);
         List<ReturnedAnswer> sorted = new ArrayList<>(Collections.nCopies(view.parsed.count, (ReturnedAnswer) null));
         for (ReturnedAnswer answer : read.answers) {
@@ -132,6 +142,7 @@ final class FinishedJob {
         }
         if (sorted.contains(null)) { throw refused(2, "answer_set", "not exactly one answer for every index", null); }
         for (ReturnedAnswer answer : read.answers) {
+            between.run();
             checkSigned(answer, view, answer.run.equals(checked.runs.get((int) answer.index)));
         }
         return new FinishedJob(checked.summary, Collections.unmodifiableList(sorted));

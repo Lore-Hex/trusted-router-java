@@ -436,7 +436,10 @@ class DiskTest {
         assertThat(names()).isEmpty();
     }
 
-    /** Another file takes the name just before the move. */
+    /**
+     * Another file takes the name just before the move. A symbolic link gets no second name here: on Linux that would be a
+     * link again, and on macOS a name of the file that it leads to.
+     */
     private Disk arriving(Step arrives, Step after) {
         return new Disk() {
             @Override
@@ -446,6 +449,12 @@ class DiskTest {
                 super.move(from, to);
                 after.run();
             }
+
+            @Override
+            void link(Path name, Path existing) throws IOException {
+                assertThat(Files.isSymbolicLink(existing)).as("a hard link to a symbolic link is asked for").isFalse();
+                super.link(name, existing);
+            }
         };
     }
 
@@ -454,7 +463,9 @@ class DiskTest {
         for (String text : another("arrived first", "arrived")) {
             Files.write(file, utf8("checked"));
             Disk.Info checked = Disk.SYSTEM.look(file);
-            assertThat(arriving(() -> Files.write(file, utf8(text)), () -> { }).removeChecked(file, checked)).isNull();
+            // Made while the first one is there: the number of a file that is gone can be given to the next one.
+            Path other = Files.write(folder.resolve("other"), utf8(text));
+            assertThat(arriving(() -> Disk.SYSTEM.move(other, file), () -> { }).removeChecked(file, checked)).isNull();
             assertThat(file).hasContent(text);
             assertThat(names()).containsExactly("orders.sealed.json");
         }

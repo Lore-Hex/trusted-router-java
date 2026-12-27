@@ -203,6 +203,12 @@ final class Vectors {
         };
     }
 
+    /** The key pair of a case's result key, from its seed. Null when it is for X-Wing. */
+    static Hpke.KeyPair resultKey(JsonObject resultKey) throws GeneralSecurityException {
+        if (!X25519.equals(resultKey.get("suite").getAsString())) { return null; }
+        return Hpke.KeyPair.fromSeed(hex(resultKey.get("seed_hex").getAsString()));
+    }
+
     /** Opens with the result key of a case, from its seed. Null when it is for X-Wing. */
     static Opener opener(JsonObject resultKey) throws IOException {
         if (!X25519.equals(resultKey.get("suite").getAsString())) { return null; }

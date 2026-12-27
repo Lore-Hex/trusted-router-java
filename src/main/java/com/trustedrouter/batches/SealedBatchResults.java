@@ -64,7 +64,9 @@ public final class SealedBatchResults implements Iterable<SealedBatchResult> {
      * @throws SealedCheckException when the answer does not open
      * @throws com.trustedrouter.errors.InternalException with the status 499 when the thread was interrupted
      * @throws IOException when a result key that is kept elsewhere failed. After any failure each further call
-     *     throws the same error
+     *     throws the same error. Kotlin declares no checked exceptions, so a result key written in it can throw one
+     *     that this method does not name: it comes as it is the first time, and after that as the cause of an {@link
+     *     IllegalStateException}
      */
     public SealedBatchResult read() throws IOException {
         if (failure != null) { throwAgain(); }
@@ -83,7 +85,7 @@ public final class SealedBatchResults implements Iterable<SealedBatchResult> {
         if (failure instanceof IOException checked) { throw checked; }
         if (failure instanceof RuntimeException unchecked) { throw unchecked; }
         if (failure instanceof Error error) { throw error; }
-        // Kotlin declares no exceptions, so a result key written in it can have thrown one that this method cannot.
+        // Kotlin declares no exceptions, so a result key written in it can throw one that this method cannot name.
         throw new IllegalStateException("the reading has ended", failure);
     }
 

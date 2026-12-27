@@ -32,8 +32,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DynamicContainer;
+import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
@@ -41,9 +41,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * The shared vectors of sealed batches, run by this library. {@link #RUNNERS} has every set of cases and {@link
- * #INSIDE} those inside of a case, and {@link #everySet} runs every case of each one, so none can be left out: {@link
- * #theInventoryIsComplete} looks for the sets in the files themselves, and names what is not run with its reason, and
- * {@link #everyCaseWasTaken} counts afterwards what was really run.
+ * #INSIDE} those inside of a case, and {@link #everySet} shows every case of each one by its name. None can be left out:
+ * {@link #theInventoryIsComplete} looks for the sets in the files themselves, and names what is not run with its reason,
+ * and {@link #everyCaseOfEverySetIsRun} runs them all and counts them.
  */
 class SharedVectorsTest {
     interface Runner {
@@ -183,16 +183,9 @@ class SharedVectorsTest {
     private static final Set<String> TAKEN_INSIDE = new TreeSet<>();
     /** The case that runs now. */
     private static String current = "";
-    /** The cases were asked for, and not another test of this class alone. */
-    private static boolean asked;
 
     @TestFactory
     Stream<DynamicContainer> everySet() {
-        asked = true;
-        return sets();
-    }
-
-    private static Stream<DynamicContainer> sets() {
         return RUNNERS.entrySet().stream().map(set -> DynamicContainer.dynamicContainer(set.getKey(),
                 Vectors.cases(casesOf(set.getKey())).stream().map(entry -> DynamicTest.dynamicTest(entry.id(), () -> {
                     current = set.getKey() + " " + entry.id();
@@ -219,13 +212,20 @@ class SharedVectorsTest {
         TAKEN_IN_PART.add(current);
     }
 
-    /** Every case of every set was run, by the files' own numbers, and only those that are named here in part. */
-    @AfterAll
-    static void everyCaseWasTaken() {
-        if (!asked) { return; }
+    /**
+     * All of them once more in one test: every case of every set, by the files' own numbers, and only those that are named
+     * here in part. A factory passes without a word when it gives nothing, or when nobody calls it any more.
+     */
+    @Test
+    void everyCaseOfEverySetIsRun() throws Throwable {
+        for (Set<String> names : List.of(TAKEN, TAKEN_IN_PART, TAKEN_INSIDE)) { names.clear(); }
+        for (DynamicContainer set : everySet().toList()) {
+            for (DynamicNode one : set.getChildren().toList()) { ((DynamicTest) one).getExecutable().execute(); }
+        }
         Set<String> notRun = new TreeSet<>();
         for (String set : RUNNERS.keySet()) {
             JsonElement cases = casesOf(set);
+            assertThat(Vectors.size(cases)).as(set).isPositive();
             taken(TAKEN, set, cases);
             for (Case entry : Vectors.cases(cases)) {
                 for (String path : INSIDE.getOrDefault(set, List.of())) {
@@ -245,17 +245,6 @@ class SharedVectorsTest {
 
     private static void taken(Set<String> names, String set, JsonElement cases) {
         assertThat(names.stream().filter(name -> name.startsWith(set + " "))).as(set).hasSize(Vectors.size(cases));
-    }
-
-    /** A set without its cases would pass without a word. */
-    @Test
-    void everySetGivesAllItsCases() {
-        List<DynamicContainer> sets = sets().toList();
-        assertThat(sets).hasSameSizeAs(RUNNERS.keySet());
-        for (DynamicContainer set : sets) {
-            String name = set.getDisplayName();
-            assertThat(set.getChildren().count()).as(name).isPositive().isEqualTo(Vectors.size(casesOf(name)));
-        }
     }
 
     @Test
@@ -333,9 +322,19 @@ class SharedVectorsTest {
                 refusedAsXwing(() -> Opener.publicOf(suite, seed));
                 return;
             }
-            assertThat(Bytes.hex(Hpke.KeyPair.fromSeed(seed).privateHalf)).isEqualTo(key.text("private_hex"));
+            assertPair(Hpke.KeyPair.fromSeed(seed), key.value());
             assertThat(Opener.publicOf(suite, seed)).isEqualTo(publicHalf);
         });
+        JsonObject signing = epoch.object("result_signing");
+        assertThat(signing.get("alg").getAsString()).isEqualTo("Ed25519");
+        byte[] signature = Vectors.signWith(hex(signing.get("seed_hex").getAsString()), encoded);
+        assertThat(CryptoSupport.isSigned(b64(signing.get("public_b64").getAsString()), encoded, signature)).isTrue();
+    }
+
+    /** What a file says of the two halves of an X25519 key is this pair. */
+    static void assertPair(Hpke.KeyPair pair, JsonObject said) {
+        assertThat(Bytes.hex(pair.privateHalf)).isEqualTo(said.get("private_hex").getAsString());
+        assertThat(Bytes.base64(pair.publicHalf)).isEqualTo(said.get("public_b64").getAsString());
     }
 
     // --- the header and the batch id --------------------------------------------------------------------
@@ -390,8 +389,10 @@ class SharedVectorsTest {
         CreateBody body = CreateBody.parse(raw);
         List<Case> requests = Vectors.cases(entry.list("requests"));
         assertThat(body.requests).hasSameSizeAs(requests);
-        each(entry, "requests", request ->
-                assertThat(body.requests.get(request.place())).isEqualTo(b64(request.text("ciphertext_b64"))));
+        each(entry, "requests", request -> {
+            assertThat(request.number("index")).isEqualTo(request.place());
+            assertThat(body.requests.get(request.place())).isEqualTo(b64(request.text("ciphertext_b64")));
+        });
         SealBlock alone = SealBlock.parse(utf8(entry.text("seal_block_json")));
         for (SealBlock seal : List.of(body.seal, alone)) {
             assertThat(seal.enc).isEqualTo(b64(entry.text("enc_b64")));
@@ -400,6 +401,12 @@ class SharedVectorsTest {
             assertThat(again).isEqualTo(info);
         }
         JsonObject recipient = entry.object("recipient");
+        assertThat(body.seal.suite.wire).isEqualTo(recipient.get("suite").getAsString());
+        assertThat(body.seal.epoch).isEqualTo(recipient.get("key_id").getAsString());
+        JsonObject key = Vectors.epoch(recipient.get("epoch").getAsString()).getAsJsonObject("suites")
+                .getAsJsonObject(body.seal.suite.wire);
+        assertThat(recipient.get("key_id")).isEqualTo(key.get("id"));
+        for (String half : List.of("private_hex", "public_b64")) { assertThat(recipient.get(half)).isEqualTo(key.get(half)); }
         // The library seals to X25519, and it seals and opens nothing for X-Wing.
         if (!X25519.equals(recipient.get("suite").getAsString())) {
             refusedAsXwing(() -> Opener.requireUsable(Suite.XWING));
@@ -437,17 +444,50 @@ class SharedVectorsTest {
             }
         });
         assertThat(string(body)).isEqualTo(entry.text("create_body_json"));
-        JsonObject schedule = entry.object("key_schedule");
-        byte[] shared = Hpke.decapsulate(
-                Hpke.KeyPair.ofPrivate(hex(recipient.get("private_hex").getAsString())), sender.enc);
-        assertThat(Bytes.hex(shared)).isEqualTo(schedule.get("shared_secret_hex").getAsString());
-        assertSchedule(new Hpke.Schedule(shared, header.encode()), schedule);
+        assertSender(entry.object("sender_randomness"), sender.enc);
+        Hpke.Schedule schedule = assertSchedule(Hpke.KeyPair.ofPrivate(hex(recipient.get("private_hex").getAsString())),
+                sender.enc, header.encode(), entry.object("key_schedule"));
+        for (Case request : requests) {
+            assertThat(Bytes.hex(schedule.nonce(request.place()))).isEqualTo(request.text("nonce_hex"));
+        }
     }
 
-    private static void assertSchedule(Hpke.Schedule made, JsonObject expected) {
+    /** The key pair that a sender makes of its randomness: the public half is the {@code enc}. */
+    private static void assertSender(JsonObject randomness, byte[] enc) throws Exception {
+        Hpke.KeyPair made = Hpke.KeyPair.fromSeed(hex(randomness.get("ikm_e_hex").getAsString()));
+        assertThat(Bytes.hex(made.privateHalf)).isEqualTo(randomness.get("ephemeral_private_hex").getAsString());
+        assertThat(Bytes.base64(made.publicHalf)).isEqualTo(randomness.get("ephemeral_public_b64").getAsString());
+        assertThat(made.publicHalf).isEqualTo(enc);
+    }
+
+    /** The holder's side, with its randomness: an answer or a detail, sealed again byte for byte. */
+    private static void assertSealed(JsonObject randomness, byte[] recipient, byte[] info, String plaintext,
+                                     JsonObject message) throws Exception {
+        assertSender(randomness, b64(message.get("enc").getAsString()));
+        Hpke.Sender sender = Hpke.begin(recipient, info, Vectors.fixed(hex(randomness.get("ikm_e_hex").getAsString())));
+        assertThat(Bytes.base64(sender.seal(new byte[0], utf8(plaintext)))).isEqualTo(message.get("ciphertext").getAsString());
+    }
+
+    /** What an answer or a detail has as {@code enc}, and what the result key makes of it: null for one of X-Wing. */
+    private static void assertSchedule(Hpke.KeyPair resultKey, JsonObject message, byte[] info, JsonObject expected)
+            throws Exception {
+        byte[] enc = b64(message.get("enc").getAsString());
+        assertThat(enc).isEqualTo(b64(expected.get("enc_b64").getAsString()));
+        if (resultKey != null) { assertSchedule(resultKey, enc, info, expected); }
+    }
+
+    private static Hpke.Schedule assertSchedule(Hpke.KeyPair recipient, byte[] enc, byte[] info, JsonObject expected)
+            throws Exception {
+        byte[] shared = Hpke.decapsulate(recipient, enc);
+        assertThat(Bytes.hex(shared)).isEqualTo(expected.get("shared_secret_hex").getAsString());
+        return assertSchedule(new Hpke.Schedule(shared, info), expected);
+    }
+
+    private static Hpke.Schedule assertSchedule(Hpke.Schedule made, JsonObject expected) {
         assertThat(Bytes.hex(made.key)).isEqualTo(expected.get("key_hex").getAsString());
         assertThat(Bytes.hex(made.baseNonce)).isEqualTo(expected.get("base_nonce_hex").getAsString());
         assertThat(Bytes.hex(made.exporter)).isEqualTo(expected.get("exporter_secret_hex").getAsString());
+        return made;
     }
 
     private static void refusedBody(Case entry) throws Exception {
@@ -559,6 +599,7 @@ class SharedVectorsTest {
         });
         each(entry, "refusals_that_must_not_be_accepted", bad -> {
             BatchView checked = checkedBy(view, bad.text("signing_key"));
+            assertThat(bad.object("expect").get("accepted").getAsBoolean()).isFalse();
             refused(bad.object("expect").get("reason").getAsString(), bad.id(),
                     () -> Evidence.storedRefusal(checked, Bytes.base64(utf8(bad.text("json")))));
         });
@@ -576,10 +617,16 @@ class SharedVectorsTest {
                 .isEqualTo(detail.get("info_hex").getAsString());
         assertThat(Bytes.hex(Canonical.detail(view.batchId, view.headerHash, b64(parts.get("enc").getAsString()),
                 b64(parts.get("ciphertext").getAsString())))).isEqualTo(detail.get("signature_message_hex").getAsString());
+        Hpke.KeyPair resultKey = Vectors.resultKey(answersCase(entry.text("name")).getAsJsonObject("result_key"));
+        byte[] info = hex(detail.get("info_hex").getAsString());
+        assertSchedule(resultKey, parts, info, detail.getAsJsonObject("hpke"));
         Opener opener = openerOf(entry.text("name"));
         Evidence verified = Evidence.detail(view, raw);
         if (opener != null) {
-            ApiAnswers.Detail shown = verified.readDetail(verified.openDetail(opener));
+            byte[] plaintext = verified.openDetail(opener);
+            assertThat(string(plaintext)).isEqualTo(detail.get("plaintext").getAsString());
+            assertSealed(detail.getAsJsonObject("sender_randomness"), resultKey.publicHalf, info, string(plaintext), parts);
+            ApiAnswers.Detail shown = verified.readDetail(plaintext);
             assertThat(shown.index()).isEqualTo(detail.get("index").getAsInt());
             assertThat(shown.rule()).isEqualTo(detail.get("rule").getAsString());
             assertThat(shown.message()).isEqualTo(detail.get("message").getAsString());
@@ -588,8 +635,14 @@ class SharedVectorsTest {
         }
         each(entry, "validation_detail.details_that_must_not_be_shown", bad -> {
             BatchView checked = bad.text("checked_by").equals("this_batch") ? view : other;
+            assertThat(bad.object("expect").get("shown").getAsBoolean()).isFalse();
             String reason = bad.object("expect").get("reason").getAsString();
             byte[] given = utf8(bad.text("detail_json"));
+            if (bad.value().has("hpke")) {
+                BatchView of = bad.id().endsWith("detail_of_another_batch") ? other : view;
+                assertSchedule(resultKey, parse(string(given)), Canonical.detailInfo(of.batchId, of.headerHash),
+                        bad.object("hpke"));
+            }
             if (opener == null && reason.equals("detail_plaintext")) {
                 // Its signature holds. What is wrong in it would need X-Wing to open.
                 assertThat(Evidence.detail(checked, given).kind).as(bad.id()).isEqualTo(Evidence.Kind.DETAIL);
@@ -673,17 +726,15 @@ class SharedVectorsTest {
         assertThat(view.headerHash).isEqualTo(entry.text("header_hash_hex"));
         assertThat(view.parsed.count).isEqualTo(entry.number("count"));
         assertThat(view.epoch).isEqualTo(entry.text("epoch"));
-        if (opener != null) {
-            Hpke.KeyPair pair = Hpke.KeyPair.fromSeed(hex(resultKey.get("seed_hex").getAsString()));
-            assertThat(Bytes.hex(pair.privateHalf)).isEqualTo(resultKey.get("private_hex").getAsString());
-            assertThat(Bytes.base64(pair.publicHalf)).isEqualTo(resultKey.get("public_b64").getAsString());
-        } else {
-            inPart();
-        }
+        Hpke.KeyPair pair = Vectors.resultKey(resultKey);
+        if (pair != null) { assertPair(pair, resultKey); } else { inPart(); }
         String summary = entry.object("summary").get("json").getAsString();
         assertThat(Bytes.hex(Canonical.summary(view.batchId, utf8(summary))))
                 .isEqualTo(entry.object("summary").get("signature_message_hex").getAsString());
-        assertThat(string(Schema.FINAL_SUMMARY.rebuild(StrictJson.read(utf8(summary)).value))).isEqualTo(summary);
+        JsonObject unsigned = StrictJson.read(utf8(summary)).value.getAsJsonObject();
+        assertThat(string(Schema.FINAL_SUMMARY.rebuild(unsigned))).isEqualTo(summary);
+        unsigned.remove("sig");
+        assertThat(string(JsonText.ascii(unsigned))).isEqualTo(entry.object("summary").get("unsigned_json").getAsString());
         Map<String, String> answers = new LinkedHashMap<>();
         List<String> plaintexts = new ArrayList<>();
         each(entry, "answers", answer -> {
@@ -696,23 +747,34 @@ class SharedVectorsTest {
             assertThat(Bytes.hex(Canonical.answer(view.batchId, view.headerHash, answer.number("index"), view.parsed.count,
                     run, b64(parts.get("enc").getAsString()), b64(parts.get("ciphertext").getAsString()))))
                     .isEqualTo(answer.text("signature_message_hex"));
-            if (opener == null) { return; }
-            JsonObject hpke = answer.object("hpke");
-            assertSchedule(new Hpke.Schedule(hex(hpke.get("shared_secret_hex").getAsString()), info), hpke);
+            assertSchedule(pair, parts, info, answer.object("hpke"));
+            if (pair != null) {
+                assertSealed(answer.object("sender_randomness"), pair.publicHalf, info, answer.text("plaintext"), parts);
+            }
         });
         List<String> own = List.copyOf(answers.values());
         answers.putAll(Vectors.textMap(entry.object("extra_answers")));
-        each(entry, "extra_answers_hpke", hpke -> {
-            JsonObject extra = parse(answers.get(hpke.id()));
-            assertThat(extra.get("enc").getAsString()).isEqualTo(hpke.text("enc_b64"));
-            // The header of the other batch is not here.
-            if (opener == null || hpke.id().equals("answer-1-of-another-batch")) { return; }
-            assertSchedule(new Hpke.Schedule(hex(hpke.text("shared_secret_hex")), Canonical.answerInfo(view.batchId,
-                    view.headerHash, extra.get("index").getAsInt(), view.parsed.count, extra.get("run").getAsString())),
-                    hpke.value());
-        });
         Map<String, String> summaries = Vectors.textMap(entry.object("extra_summaries"));
         summaries.put("summary", summary);
+        each(entry, "extra_answers_hpke", hpke -> {
+            JsonObject extra = parse(answers.get(hpke.id()));
+            // The header of the other batch is not here. What an answer binds of it stands in that batch's summary.
+            boolean isOfAnother = hpke.id().equals("answer-1-of-another-batch");
+            JsonObject batch = parse(summaries.get(isOfAnother ? "summary-of-another-batch" : "summary"));
+            assertThat(batch.get("batch_id").getAsString().equals(view.batchId)).isNotEqualTo(isOfAnother);
+            byte[] info = Canonical.answerInfo(batch.get("batch_id").getAsString(), batch.get("header_hash").getAsString(),
+                    extra.get("index").getAsInt(), batch.get("count").getAsInt(), extra.get("run").getAsString());
+            if (pair != null && hpke.id().equals("answer-1-sealed-to-another-key")) {
+                // That key is not here. This batch's own gives another secret, so the schedule begins with the file's.
+                byte[] enc = b64(extra.get("enc").getAsString());
+                assertThat(enc).isEqualTo(b64(hpke.text("enc_b64")));
+                byte[] shared = hex(hpke.text("shared_secret_hex"));
+                assertThat(Hpke.decapsulate(pair, enc)).isNotEqualTo(shared);
+                assertSchedule(new Hpke.Schedule(shared, info), hpke.value());
+                return;
+            }
+            assertSchedule(pair, extra, info, hpke.value());
+        });
         each(entry, "client_checks", check -> {
             List<String> given = check.list("answers").asList().stream().map(name -> answers.get(name.getAsString())).toList();
             clientCheck(check, view, finishedRead(summaries.get(check.text("summary")), given), opener, plaintexts);
@@ -876,6 +938,12 @@ class SharedVectorsTest {
             return;
         }
         assertThat(job.resultKey.seed == null).isEqualTo(job.resultKey.external != null);
+        if (job.resultKey.seed != null) {
+            JsonObject key = entry.object("result_key");
+            assertThat(Bytes.hex(job.resultKey.seed)).isEqualTo(key.get("seed_hex").getAsString());
+            assertPair(Hpke.KeyPair.fromSeed(job.resultKey.seed), key);
+            assertThat(Bytes.base64(job.resultKey.publicHalf)).isEqualTo(key.get("public_b64").getAsString());
+        }
         Opener opener = job.resultKey.seed == null
                 ? Vectors.openerWith(hex(entry.object("result_key").get("private_hex").getAsString()))
                 : Opener.withSeed(job.resultKey.suite, job.resultKey.seed);

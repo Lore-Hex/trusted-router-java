@@ -17,6 +17,8 @@ import java.util.regex.Pattern;
  * value. No key and no signature is used here: what comes out has a form and no more.
  */
 final class ApiAnswers {
+    /** The reason for an answer over a limit of this client. It was not looked at, so nothing is known of it. */
+    static final String TOO_LARGE = "too_large";
     static final int MAX_CREATE_REPLY_BYTES = 64 * 1024;
     static final int MAX_HANDED_ON_BYTES = 4096;
     static final int MAX_REFUSAL_BYTES = 4096;
@@ -55,13 +57,17 @@ final class ApiAnswers {
     static JsonElement read(byte[] raw, long limit, String what) throws SealedFormatException {
         requireSize(raw, limit, what);
         requireText(raw, what);
-        StrictJson.Document document = StrictJson.read(raw);
-        if (document == null) { throw refused("not_json", what); }
-        return document.value;
+        try {
+            return StrictJson.parse(raw, StrictJson.MAX_VALUES, StrictJson.MAX_MEMORY).value;
+        } catch (StrictJson.TooMuch over) {
+            throw refused(TOO_LARGE, what + " has more values, or more levels of them, than are read here");
+        } catch (StrictJson.NotJson other) {
+            throw refused("not_json", what);
+        }
     }
 
     static void requireSize(byte[] raw, long limit, String what) throws SealedFormatException {
-        if (raw.length > limit) { throw refused("too_large", what + " exceeds " + limit + " bytes"); }
+        if (raw.length > limit) { throw refused(TOO_LARGE, what + " exceeds " + limit + " bytes"); }
     }
 
     private static void requireText(byte[] raw, String what) throws SealedFormatException {
@@ -169,11 +175,11 @@ final class ApiAnswers {
         boolean large = raw.length > MAX_HANDED_ON_BYTES;
         if (large && raw.length <= MAX_CREATE_REPLY_BYTES) {
             requireText(raw, what);
-            if (!hasStatusName(raw)) { throw refused("too_large", "a handed-on answer exceeds 4096 bytes"); }
+            if (!hasStatusName(raw)) { throw refused(TOO_LARGE, "a handed-on answer exceeds 4096 bytes"); }
         }
         JsonElement document = read(raw, MAX_CREATE_REPLY_BYTES, what);
         if (large && document instanceof JsonObject reply && !reply.has("status")) {
-            throw refused("too_large", "a handed-on answer exceeds 4096 bytes");
+            throw refused(TOO_LARGE, "a handed-on answer exceeds 4096 bytes");
         }
         return document;
     }

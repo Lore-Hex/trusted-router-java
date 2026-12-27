@@ -94,7 +94,7 @@ record CreateAnswer(Kind kind, String reason, String detail, String signed, Stri
     private static CreateAnswer badRequest(Reply reply) throws IOException {
         int most = ApiAnswers.MAX_REJECTED_BYTES;
         if (reply.body().length > most) {
-            return stopped("too_large", "400 with an answer over " + most + " bytes", null);
+            return stopped(ApiAnswers.TOO_LARGE, "400 with an answer over " + most + " bytes", null);
         }
         String code = Codes.of(reply, most);
         if ("sealed_request_rejected".equals(code)) { return new CreateAnswer(Kind.REJECTED, code, "", null, null); }

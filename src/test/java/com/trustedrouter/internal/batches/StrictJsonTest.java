@@ -12,6 +12,7 @@ import com.google.gson.JsonPrimitive;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -95,10 +96,63 @@ class StrictJsonTest {
         // Millions deep, and nothing but a refusal comes of it.
         assertThat(read("[".repeat(5_000_000))).isNull();
         assertThat(read("{\"a\":".repeat(1_000_000))).isNull();
-        assertThat(StrictJson.read(Bytes.ascii("[1,2,3]"), 4)).isNotNull();
-        assertThat(StrictJson.read(Bytes.ascii("[1,2,3]"), 3)).isNull();
+        assertThat(StrictJson.read(Bytes.ascii("[1,2,3]"), 4, Long.MAX_VALUE)).isNotNull();
+        assertThat(StrictJson.read(Bytes.ascii("[1,2,3]"), 3, Long.MAX_VALUE)).isNull();
         assertThat(read("[" + "1,".repeat(StrictJson.MAX_VALUES) + "1]")).isNull();
         assertThat(read("[" + "1,".repeat(StrictJson.MAX_VALUES - 2) + "1]")).isNotNull();
+    }
+
+    /** With this much memory a text is read, and with one byte less it is not. */
+    private static void takes(long memory, String text) {
+        byte[] raw = text.getBytes(StandardCharsets.UTF_8);
+        assertThat(StrictJson.read(raw, Integer.MAX_VALUE, memory)).as(text).isNotNull();
+        assertThat(StrictJson.read(raw, Integer.MAX_VALUE, memory - 1)).as(text).isNull();
+    }
+
+    @Test
+    void theMemoryThatTheValuesTakeIsBounded() {
+        takes(100, "true");
+        takes(103, "-17");
+        takes(503, "[0,0,0]");
+        takes(600, "[[],[]]");
+        takes(702, "[{\"a\":0}]");
+        takes(1005, "{\"one\":{},\"to\":[]}");
+        takes(105, "\"plain\"");
+        // A text with an escape, or with a character outside ASCII, is there several times over while it is made.
+        takes(100 + 8 * 5, "\"a\\nbc\\t\"");
+        takes(100 + 8 * 3, "\"a\u00e9\"");
+        assertThat(StrictJson.MAX_MEMORY).isEqualTo(Runtime.getRuntime().maxMemory() / 2);
+        assertThat(StrictJson.read(overTheMemory())).isNull();
+    }
+
+    /** One text that would take more than half of this process's memory while it is made, and much less in the end. */
+    static byte[] overTheMemory() {
+        byte[] text = new byte[Math.toIntExact(StrictJson.MAX_MEMORY / 8) + 4];
+        Arrays.fill(text, (byte) 'x');
+        System.arraycopy(Bytes.ascii("\"\\n"), 0, text, 0, 3);
+        text[text.length - 1] = '"';
+        return text;
+    }
+
+    @Test
+    void aFewHundredThousandNumbersAreRead() {
+        assertThat(read("[" + "0,".repeat(300_000) + "0]").value.getAsJsonArray()).hasSize(300_001);
+    }
+
+    private static void refused(Class<? extends StrictJson.NotJson> as, byte[] raw, int values, long memory) {
+        assertThatThrownBy(() -> StrictJson.parse(raw, values, memory)).isExactlyInstanceOf(as);
+    }
+
+    /** Nobody knows of the first whether it is JSON to its end. */
+    @Test
+    void aTextOverALimitIsToldFromOneThatIsNoJson() {
+        refused(StrictJson.TooMuch.class, Bytes.ascii("[".repeat(StrictJson.MAX_DEPTH + 1)), 2000, Long.MAX_VALUE);
+        refused(StrictJson.TooMuch.class, Bytes.ascii("[0,0,0]"), 3, Long.MAX_VALUE);
+        refused(StrictJson.TooMuch.class, Bytes.ascii("[0,0,0]"), 4, 502);
+        for (String text : List.of("", "[0,0", "[0,0,]", "[0,0,0]x", "\ufeff[]")) {
+            refused(StrictJson.NotJson.class, text.getBytes(StandardCharsets.UTF_8), 4, 503);
+        }
+        refused(StrictJson.NotJson.class, new byte[] {'"', (byte) 0xff, '"'}, 4, 503);
     }
 
     /** So 1000 levels is the same for a text that is read and for a value that is written, whatever the innermost holds. */

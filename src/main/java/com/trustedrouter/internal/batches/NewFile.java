@@ -66,7 +66,7 @@ final class NewFile {
         disk.syncFolder(file);
     }
 
-    /** Leaves nothing under the temporary name. */
+    /** Removes the file under the temporary name, if it can. Nothing is ever written to it again. */
     void discard() {
         Disk.closeQuietly(open);
         disk.removeQuietly(temporary);
