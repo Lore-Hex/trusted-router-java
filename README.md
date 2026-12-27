@@ -27,14 +27,14 @@ silently falls back to the control plane.
 
 ## Install
 
-**Publication status:** v0.5.0 is a
-[source release](https://github.com/Lore-Hex/trusted-router-java/releases/tag/v0.5.0).
+**Publication status:** v0.5.1 is a
+[source release](https://github.com/Lore-Hex/trusted-router-java/releases/tag/v0.5.1).
 It is not yet available from Maven Central. Publication is blocked on the repository's
 Maven Central credentials and signing key. Until those are configured, install the tagged
 source into your local Maven repository. The build needs JDK 17 and `python3`:
 
 ```sh
-git clone --branch v0.5.0 --depth 1 https://github.com/Lore-Hex/trusted-router-java.git
+git clone --branch v0.5.1 --depth 1 https://github.com/Lore-Hex/trusted-router-java.git
 cd trusted-router-java
 ./gradlew publishToMavenLocal -PlocalPublication
 ```
@@ -46,7 +46,7 @@ Gradle:
 
 ```kotlin
 dependencies {
-    implementation("com.trustedrouter:trusted-router:0.5.0")
+    implementation("com.trustedrouter:trusted-router:0.5.1")
 }
 ```
 
@@ -56,7 +56,7 @@ Maven:
 <dependency>
   <groupId>com.trustedrouter</groupId>
   <artifactId>trusted-router</artifactId>
-  <version>0.5.0</version>
+  <version>0.5.1</version>
 </dependency>
 ```
 
@@ -318,7 +318,7 @@ FusionRequest request = FusionRequest.builder()
 ChatCompletion answer = client.synth(request);
 ```
 
-Synth gets a 10 minute SDK timeout unless the call supplies an explicit timeout.
+Synth may take an hour unless the call supplies an explicit timeout. See [Timeouts](#timeouts).
 
 The atomic orchestration tool helpers are also available:
 
@@ -760,6 +760,17 @@ CallOptions call = CallOptions.builder()
 Workspace overrides are sent as `X-TrustedRouter-Workspace`, never in the prompt body. Mutating
 SDK operations receive an automatic idempotency key when the caller does not provide one. Retries
 use exponential backoff with jitter and honor numeric `Retry-After` values.
+
+## Timeouts
+
+`chatCompletions`, `responses`, `messages`, `fusion` and `synth` are not streamed: nothing arrives before the
+answer is complete, and the gateway allows an answer an hour. So each attempt may take an hour. Every other
+call may take two minutes, and a stream may be silent for two minutes. For a long answer a stream is the better
+choice, since a connection that dies without a word is noticed sooner.
+
+`TrustedRouterOptions.timeout(...)` sets the limit of every call, and `CallOptions.timeout(...)` that of one
+call. `synth` looks only at the call's. An `OkHttpClient` of your own keeps the read timeout that you set on
+it.
 
 ## Domain failover
 

@@ -12,7 +12,7 @@ public final class TrustedRouter {
     /**
      * The version.
      */
-    public static final String VERSION = "0.5.0";
+    public static final String VERSION = "0.5.1";
     /**
      * The default api base url.
      */
@@ -54,6 +54,12 @@ public final class TrustedRouter {
      * The default fusion timeout millis.
      */
     public static final long DEFAULT_FUSION_TIMEOUT_MILLIS = 600_000L;
+    /**
+     * The default timeout of a call that waits for a whole answer: {@code chatCompletions},
+     * {@code responses}, {@code messages} and {@code synth}. The gateway allows an answer an hour, and
+     * nothing arrives before it is complete.
+     */
+    public static final long DEFAULT_ANSWER_TIMEOUT_MILLIS = 3_600_000L;
 
     /**
      * The auto model.

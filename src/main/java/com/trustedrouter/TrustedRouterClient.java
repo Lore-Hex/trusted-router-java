@@ -67,6 +67,8 @@ import okhttp3.ResponseBody;
 public final class TrustedRouterClient implements Closeable {
     private final TrustedRouterOptions options;
     private final Transport transport;
+    /** Whether a timeout was chosen for this client: in its options, or in its own OkHttp client. */
+    private final boolean callerSetsTimeout;
 
     /**
      * Creates a client using the supplied credentials or configuration.
@@ -86,6 +88,8 @@ public final class TrustedRouterClient implements Closeable {
         if (options == null) { throw new NullPointerException("options"); }
         this.options = options;
         this.transport = new Transport(options);
+        this.callerSetsTimeout = options.timeoutSet
+                || (options.httpClient != null && options.httpClient.callTimeoutMillis() != 0);
     }
 
     /**
@@ -199,9 +203,14 @@ public final class TrustedRouterClient implements Closeable {
      * @throws TrustedRouterException if the request or response fails validation, or the service returns an error
      */
     public ChatCompletion chatCompletions(ChatRequest request) throws TrustedRouterException {
+        return chatCompletion(request, wholeAnswer(request.getCallOptions()));
+    }
+
+    private ChatCompletion chatCompletion(ChatRequest request, CallOptions options)
+            throws TrustedRouterException {
         JsonElement json = json(
                 Transport.Plane.INFERENCE, "POST", "/chat/completions", request.toJson(false),
-                idempotent(request.getCallOptions()));
+                idempotent(options));
         return decodeResponse(json, ChatCompletion.class);
     }
 
@@ -266,14 +275,17 @@ public final class TrustedRouterClient implements Closeable {
     }
 
     /**
-     * Runs a first-class Synth/Fusion request with the orchestration timeout default.
+     * Runs a first-class Synth/Fusion request. Unless the call has a timeout of its own, it may take
+     * {@link TrustedRouter#DEFAULT_ANSWER_TIMEOUT_MILLIS}, whatever the client's timeout is.
      *
      * @param request the request body and per-call options
      * @return the fusion
      * @throws TrustedRouterException if the request or response fails validation, or the service returns an error
      */
     public ChatCompletion fusion(FusionRequest request) throws TrustedRouterException {
-        return chatCompletions(request.toChatRequest());
+        CallOptions options = request.getCallOptions();
+        return chatCompletion(
+                request.toChatRequest(), options.hasTimeoutOverride() ? options : anHour(options));
     }
 
     /**
@@ -377,7 +389,7 @@ public final class TrustedRouterClient implements Closeable {
     public MessagesResponse messages(MessagesRequest request) throws TrustedRouterException {
         return decodeResponse(
                 json(Transport.Plane.INFERENCE, "POST", "/messages", request.toJson(),
-                        idempotent(request.getCallOptions())), MessagesResponse.class);
+                        idempotent(wholeAnswer(request.getCallOptions()))), MessagesResponse.class);
     }
 
     /**
@@ -390,7 +402,7 @@ public final class TrustedRouterClient implements Closeable {
     public ResponseObject responses(ResponsesRequest request) throws TrustedRouterException {
         return decodeResponse(
                 json(Transport.Plane.INFERENCE, "POST", "/responses", request.toJson(false),
-                        idempotent(request.getCallOptions())), ResponseObject.class);
+                        idempotent(wholeAnswer(request.getCallOptions()))), ResponseObject.class);
     }
 
     /**
@@ -860,6 +872,15 @@ public final class TrustedRouterClient implements Closeable {
 
     private JsonElement absoluteJson(String url) throws TrustedRouterException {
         return Transport.decodeJson(transport.executeAbsolute(url, "GET", false));
+    }
+
+    /** The options of a call that waits for a whole answer: an hour, unless the caller set a limit. */
+    private CallOptions wholeAnswer(CallOptions options) {
+        return options.hasTimeoutOverride() || callerSetsTimeout ? options : anHour(options);
+    }
+
+    private static CallOptions anHour(CallOptions options) {
+        return options.toBuilder().timeoutMillis(TrustedRouter.DEFAULT_ANSWER_TIMEOUT_MILLIS).build();
     }
 
     private static CallOptions idempotent(CallOptions options) {

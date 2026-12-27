@@ -17,6 +17,7 @@ public final class TrustedRouterOptions {
     final String trustReleaseUrl;
     final OkHttpClient httpClient;
     final Long timeoutMillis;
+    final boolean timeoutSet;
     final Map<String, String> headers;
     final String workspaceId;
     final int maxRetries;
@@ -35,6 +36,7 @@ public final class TrustedRouterOptions {
                 builder.trustReleaseUrl, TrustedRouter.DEFAULT_TRUST_RELEASE_URL);
         this.httpClient = builder.httpClient;
         this.timeoutMillis = builder.timeoutMillis;
+        this.timeoutSet = builder.timeoutSet;
         this.headers = Collections.unmodifiableMap(new LinkedHashMap<String, String>(builder.headers));
         this.workspaceId = builder.workspaceId;
         this.maxRetries = builder.maxRetries;
@@ -158,6 +160,7 @@ public final class TrustedRouterOptions {
         private String trustReleaseUrl;
         private OkHttpClient httpClient;
         private Long timeoutMillis = Long.valueOf(TrustedRouter.DEFAULT_REQUEST_TIMEOUT_MILLIS);
+        private boolean timeoutSet;
         private final Map<String, String> headers = new LinkedHashMap<String, String>();
         private String workspaceId;
         private int maxRetries = RetryPolicy.DEFAULT_MAX_RETRIES;
@@ -235,13 +238,16 @@ public final class TrustedRouterOptions {
         }
 
         /**
-         * Sets timeout.
+         * Sets the timeout of every call that does not give its own. Without one, a call that waits for a
+         * whole answer may take {@link TrustedRouter#DEFAULT_ANSWER_TIMEOUT_MILLIS}, and any other call
+         * {@link TrustedRouter#DEFAULT_REQUEST_TIMEOUT_MILLIS}. For a stream it limits each silence.
          *
          * @param value the timeout
          * @return this builder
          */
         public Builder timeout(Duration value) {
             this.timeoutMillis = Long.valueOf(TrustedRouter.timeoutMillis(value));
+            this.timeoutSet = true;
             return this;
         }
 
@@ -256,6 +262,7 @@ public final class TrustedRouterOptions {
                 throw new IllegalArgumentException("timeout must be non-negative");
             }
             this.timeoutMillis = Long.valueOf(value);
+            this.timeoutSet = true;
             return this;
         }
 
@@ -266,6 +273,7 @@ public final class TrustedRouterOptions {
          */
         public Builder noTimeout() {
             this.timeoutMillis = null;
+            this.timeoutSet = true;
             return this;
         }
 
