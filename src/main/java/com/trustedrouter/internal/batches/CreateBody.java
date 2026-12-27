@@ -100,16 +100,12 @@ final class CreateBody {
     /**
      * A create with a {@code seal} block, read as the gateway reads it: the fields in their fixed order, the
      * {@code seal} block in its one spelling, every request a string without escapes. White space between
-     * the other tokens is allowed. Its values may take {@code memory} bytes.
+     * the other tokens is allowed. Its values may take {@code memory} bytes: with more this throws {@link
+     * StrictJson.TooMuch}, and for that alone, since every other limit is the same in every process.
      */
-    static CreateBody parse(byte[] raw, long memory) throws SealedFormatException {
+    static CreateBody parse(byte[] raw, long memory) throws SealedFormatException, StrictJson.TooMuch {
         if (raw.length > MAX_BYTES) { throw new SealedFormatException("create_too_large", "", null); }
-        StrictJson.Document document;
-        try {
-            document = StrictJson.within(raw, memory);
-        } catch (StrictJson.TooMuch over) {
-            throw new SealedFormatException(ApiAnswers.TOO_LARGE, "the stored body " + over.limit, null);
-        }
+        StrictJson.Document document = StrictJson.within(raw, memory);
         if (document == null) { throw new SealedFormatException("create_not_json", "", null); }
         if (document.duplicate) {
             throw new SealedFormatException("duplicate_field", "a member's name appears twice", null);

@@ -89,11 +89,16 @@ final class JsonText {
      * its batch may exist and little memory is left.
      */
     static byte[] ascii(JsonElement value, int limit) throws Refused {
-        JsonText counted = new JsonText(true, limit, null);
-        counted.writeAll(value);
-        JsonText written = new JsonText(true, limit, new byte[Math.toIntExact(counted.length)]);
+        JsonText written = new JsonText(true, limit, new byte[asciiLength(value, limit)]);
         written.writeAll(value);
         return written.whole;
+    }
+
+    /** How long that text is. It is only counted, so one that is longer than {@code limit} is never made. */
+    static int asciiLength(JsonElement value, int limit) throws Refused {
+        JsonText counted = new JsonText(true, limit, null);
+        counted.writeAll(value);
+        return Math.toIntExact(counted.length);
     }
 
     private void writeAll(JsonElement value) throws Refused {

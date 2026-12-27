@@ -44,12 +44,14 @@ import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1283,9 +1285,16 @@ class JobReadsTest {
             gateway = world.gateway;
             String fromHere = under.resolve("orders.sealed.json").toString();
             assertThat(replacing(fromHere, false).job().refresh().getReplaced().isJobFileFound()).isTrue();
+            // Beside the job, a file that takes too much memory to be looked at does not hide it.
+            Files.write(Files.createDirectories(under.resolve(under)).resolve("orders.sealed.json"), new byte[(1 << 20) + 1]);
+            world.time.limits = new JobFile.Limits(1 << 28, 1 << 20);
+            gateway.readAnswers.add(always(refuse(404, "not_found")));
+            readError("not_found", Outcome.NOT_FOUND, "its job file is " + fromHere + ". This job's own state",
+                    () -> world.batches().open(world.file(SECOND)).refresh());
         } finally {
-            for (String name : world.names()) { Files.delete(under.resolve(name)); }
-            Files.delete(under);
+            try (Stream<Path> all = Files.walk(under)) {
+                for (Path one : all.sorted(Comparator.reverseOrder()).toList()) { Files.delete(one); }
+            }
         }
         begin();
         World.Given beside = replacing("orders.sealed.json", false);

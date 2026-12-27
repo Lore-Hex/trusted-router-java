@@ -931,7 +931,7 @@ class SharedVectorsTest {
         JobFile job = Vectors.jobOf(utf8(text));
         assertThat(string(job.encode())).isEqualTo(
                 expect.get("written_as_read").getAsBoolean() ? text : expect.get("writer_json").getAsString());
-        assertThat(job.checkedBytes(JobFile.Limits.OPENED)).isEqualTo(job.encode());
+        assertThat(job.checkedBytes(Long.MAX_VALUE)).isEqualTo(job.encode());
         if (!entry.value().has("answer")) { return; }
         if (job.resultKey.suite != Suite.X25519) {
             inPart();

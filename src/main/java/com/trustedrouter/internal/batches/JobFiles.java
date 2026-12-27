@@ -11,11 +11,14 @@ import java.util.Arrays;
  */
 final class JobFiles {
     private static final int MAX_WRITES = 10;
+    /** The longest file that is read at all: an array cannot be much longer. */
+    private static final int LONGEST = Integer.MAX_VALUE - 64;
     private static final String MORE_MEMORY = ", the limit for a job file in this process. That says nothing against the "
             + "file: keep it, and use it in a process with more memory (-Xmx)";
     private static final String NOT_MADE = ", the limit for a new job file in this process. It was not written, and the "
             + "batch was not sent. The process needs more memory (-Xmx), the batch fewer requests or shorter custom ids, or "
             + "its job file none of them (keepCustomIds(false))";
+    private static final String LARGER = " is larger now than this batch's job file can be";
     private static final Object[] TURNS = new Object[64];
 
     static {
@@ -38,11 +41,14 @@ final class JobFiles {
         this.limits = limits;
     }
 
+    private static boolean isTooLarge(SealedJobFileException error) {
+        return error.getReason().equals(ApiAnswers.TOO_LARGE);
+    }
+
     /** The same error for the file at a place, with what helps against the limit of the memory. */
     private static SealedJobFileException at(JobPlace place, SealedJobFileException error, String moreMemory) {
-        boolean tooLarge = error.getReason().equals(ApiAnswers.TOO_LARGE);
-        return new SealedJobFileException(tooLarge ? error.getMessage() + moreMemory : error.getMessage(), error.getReason(),
-                place.given());
+        return new SealedJobFileException(isTooLarge(error) ? error.getMessage() + moreMemory : error.getMessage(),
+                error.getReason(), place.given());
     }
 
     static SealedJobFileException missing(String given) {
@@ -71,8 +77,10 @@ final class JobFiles {
 
     /** The bytes of a new batch's job file, which has to leave room in the limits for what becomes of the batch. */
     byte[] ofNew(JobPlace place, JobFile job) throws IOException {
+        JobFile.Limits forNew = limits.forNew();
         try {
-            return job.checkedBytes(limits.forNew());
+            job.requireRoom(forNew);
+            return job.checkedBytes(forNew.memory());
         } catch (SealedJobFileException refused) {
             throw at(place, refused, NOT_MADE);
         }
@@ -89,41 +97,62 @@ final class JobFiles {
         }
     }
 
-    /** The job file at its place, for a call that has sent nothing yet. */
+    /**
+     * The job file at its place, for a call that has sent nothing yet: the file has to fit with room for its outcome. Its
+     * length is looked at before it is read. In the library's own spelling a file whose values fit is never too long here.
+     */
     JobFile read(JobPlace place) throws IOException {
-        return read(place, null, limits);
+        Disk.Read read = disk.read(place.file(), (int) Math.min(limits.bytes(), limits.memory()));
+        if (read.kind == Disk.Kind.TOO_LARGE) {
+            throw read.info.size() <= limits.bytes() ? at(place, JobFile.tooLong(limits.memory()), MORE_MEMORY)
+                    : new SealedJobFileException("the job file is too large", "job_file_invalid", place.given());
+        }
+        byte[] raw = bytes(read, place);
+        if (raw.length == 0) { throw empty(place.file(), place); }
+        JobFile job;
+        try {
+            job = JobFile.decode(raw, limits.memory());
+            job.requireRoom(limits);
+        } catch (SealedJobFileException refused) {
+            throw at(place, refused, MORE_MEMORY);
+        }
+        return requireCompanion(job, place);
     }
 
     /**
      * The job file at its place, which must still hold this batch. This process has opened or made it before, and the
-     * batch may exist by now, so nothing is too large any more.
+     * batch may exist by now. So the bound is one that no job can reach that was let in, whatever became of it: a file
+     * that is larger is not this job's any more.
      */
     JobFile read(JobPlace place, String batchId) throws IOException {
-        return read(place, batchId, JobFile.Limits.NONE);
-    }
-
-    private JobFile read(JobPlace place, String batchId, JobFile.Limits limits) throws IOException {
-        String given = place.given();
-        Disk.Read read = disk.read(place.file(), limits.bytes());
-        if (read.kind == Disk.Kind.MISSING) { throw missing(given); }
-        if (read.kind == Disk.Kind.TOO_LARGE) {
-            throw new SealedJobFileException("the job file is too large", "job_file_invalid", given);
-        }
-        if (read.kind != Disk.Kind.READ) { throw unfit(given); }
-        // A job that was open already had its file, so for that one an empty file is no job file any more.
-        if (read.data.length == 0 && batchId == null) { throw empty(place.file(), place); }
+        long most = limits.memory() + JobFile.ROOM;
+        Disk.Read read = disk.read(place.file(), (int) Math.min(most, LONGEST));
+        if (read.kind == Disk.Kind.TOO_LARGE) { throw changed(place, LARGER); }
+        byte[] raw = bytes(read, place);
         JobFile job;
         try {
-            job = JobFile.decode(read.data, limits);
+            job = JobFile.decode(raw, most);
         } catch (SealedJobFileException broken) {
-            throw at(place, broken, MORE_MEMORY);
+            throw isTooLarge(broken) ? changed(place, LARGER) : at(place, broken, "");
         }
-        if (batchId != null && !job.view.batchId.equals(batchId)) {
-            throw new SealedJobFileException(place.file().getFileName() + " now holds another batch", "job_file_changed", given);
-        }
+        if (!job.view.batchId.equals(batchId)) { throw changed(place, " now holds another batch"); }
+        return requireCompanion(job, place);
+    }
+
+    private static byte[] bytes(Disk.Read read, JobPlace place) throws SealedJobFileException {
+        if (read.kind == Disk.Kind.MISSING) { throw missing(place.given()); }
+        if (read.kind != Disk.Kind.READ) { throw unfit(place.given()); }
+        return read.data;
+    }
+
+    private static SealedJobFileException changed(JobPlace place, String now) {
+        return new SealedJobFileException(place.file().getFileName() + now, "job_file_changed", place.given());
+    }
+
+    private static JobFile requireCompanion(JobFile job, JobPlace place) throws SealedJobFileException {
         if (job.body != null && !job.body.equals(JobPlace.bodyName(place.file()))) {
             throw new SealedJobFileException("the stored body must have this job file's companion name", "job_file_invalid",
-                    given);
+                    place.given());
         }
         return job;
     }
@@ -149,7 +178,7 @@ final class JobFiles {
                         file.replace();
                         return new Changed(before, after);
                     }
-                    data = after.checkedBytes(JobFile.Limits.NONE);
+                    data = after.checkedBytes(Long.MAX_VALUE); // the batch may exist, so nothing is refused for its size
                 }
                 if (file != null) { file.discard(); }
                 file = new NewFile(disk, place.file(), place.given());

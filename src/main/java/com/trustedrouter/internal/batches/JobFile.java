@@ -25,15 +25,17 @@ import java.util.Set;
 final class JobFile {
     static final int VERSION = 1;
     static final int MAX_BYTES = 64 * 1024 * 1024;
-    /** What the file of a new batch leaves free in both limits. The longest refusal that is read takes under 6 KiB. */
+    /** The room for an outcome. It adds less to a file and to its values: the longest refusal that is read takes under 6 KiB. */
     static final int ROOM = 8 * 1024;
     private static final String INVALID = "job_file_invalid";
 
     /**
-     * How long a job file may be, and how much memory its values may take by the estimate of {@link StrictJson}.
+     * How long a job file may be in every process, and how much memory its values may take in this one, by the estimate
+     * of {@link StrictJson}. In the library's own spelling no job file is longer than its estimate, so the memory bounds the
+     * length too.
      *
-     * <p>A call is held to both before it has sent anything. Once a batch may exist, nothing that is read or saved of its
-     * job is refused for its size: an acceptance that is not saved can lead to a second batch.
+     * <p>Before anything is sent a file has to fit with room for its outcome. Afterwards the bound is one that no job can
+     * reach that was let in, since an acceptance that is not saved can lead to a second batch.
      */
     record Limits(int bytes, long memory) {
         /**
@@ -42,12 +44,10 @@ final class JobFile {
          * that a read may bring can be there beside it.
          */
         static final Limits OPENED = new Limits(MAX_BYTES, StrictJson.MAX_MEMORY / 4);
-        /** For the file of a job that this process has opened or made. */
-        static final Limits NONE = new Limits(Integer.MAX_VALUE - 64, Long.MAX_VALUE);
 
         /** For the file of a new batch: whatever becomes of the batch, a process of the same size opens the file. */
         Limits forNew() {
-            return new Limits(bytes - ROOM, memory - ROOM);
+            return new Limits(bytes, memory - ROOM);
         }
     }
 
@@ -135,6 +135,14 @@ final class JobFile {
 
     /** Every client writes the file in ASCII, compact, with the same escapes and the members in this order. */
     byte[] encode() {
+        try {
+            return JsonText.ascii(document());
+        } catch (JsonText.Refused impossible) {
+            throw new IllegalStateException("a job file has only texts and whole numbers");
+        }
+    }
+
+    private JsonObject document() {
         JsonObject key = new JsonObject();
         key.addProperty("suite", resultKey.suite.wire);
         key.addProperty("public_key", Bytes.base64(resultKey.publicHalf));
@@ -177,11 +185,7 @@ final class JobFile {
             customIds.forEach(ids::add);
             document.add("custom_ids", ids);
         }
-        try {
-            return JsonText.ascii(document);
-        } catch (JsonText.Refused impossible) {
-            throw new IllegalStateException("a job file has only texts and whole numbers");
-        }
+        return document;
     }
 
     private static JsonObject epochOf(BatchView view) {
@@ -192,14 +196,40 @@ final class JobFile {
     }
 
     /**
-     * The job file's bytes, read back before they are written: a job that would not open again as itself, within these
-     * limits, is refused here, before anything is written or sent.
+     * Refuses a job whose file is too long with room for its outcome. What counts is the library's own spelling, without
+     * the state and without a refusal that is in it: every state of a job has the same number then, or a smaller one, so a
+     * job that was let in once is let in again. With a receipt in it a file stays as it is. The text is counted and not
+     * made.
      */
-    byte[] checkedBytes(Limits limits) throws IOException {
+    void requireRoom(Limits limits) throws SealedJobFileException {
+        if (receipt != null) { return; }
+        JsonObject lasting = document();
+        lasting.remove("state");
+        lasting.remove("refusal");
+        int length;
+        try {
+            length = JsonText.asciiLength(lasting, limits.bytes - ROOM);
+        } catch (JsonText.Refused over) {
+            throw invalid("the job file is too large: it leaves no room for what becomes of the batch");
+        }
+        // Its values take more than that. This way a small process need not make the text first.
+        if (length > limits.memory) { throw tooLong(limits.memory); }
+    }
+
+    /** For a file with more bytes than the memory that its values may take. */
+    static SealedJobFileException tooLong(long memory) {
+        return refusal("the job file has more than " + memory + " bytes", ApiAnswers.TOO_LARGE);
+    }
+
+    /**
+     * The job file's bytes, read back before they are written: a job that would not open again as itself, with values that
+     * take no more than {@code memory}, is refused here, before anything is written or sent.
+     */
+    byte[] checkedBytes(long memory) throws IOException {
         byte[] raw = encode();
         JobFile reopened;
         try {
-            reopened = decode(raw, limits);
+            reopened = decode(raw, memory);
         } catch (SealedJobFileException broken) {
             if (broken.getReason().equals(ApiAnswers.TOO_LARGE)) { throw broken; } // nothing in it is broken
             throw refusal("the job file would not reopen (" + broken.getMessage() + "); it is not written",
@@ -226,10 +256,10 @@ final class JobFile {
         return refusal(message, "job_file_mismatch");
     }
 
-    /** JSON within the memory of these limits, or null for what is no JSON. One that takes more is not called broken. */
-    private static StrictJson.Document json(byte[] raw, Limits limits, String what) throws SealedJobFileException {
+    /** JSON whose values take no more memory than this, or null for what is no JSON. One that takes more is not called broken. */
+    private static StrictJson.Document json(byte[] raw, long memory, String what) throws SealedJobFileException {
         try {
-            return StrictJson.within(raw, limits.memory);
+            return StrictJson.within(raw, memory);
         } catch (StrictJson.TooMuch over) {
             throw refusal(what + " " + over.limit, ApiAnswers.TOO_LARGE);
         }
@@ -291,11 +321,11 @@ final class JobFile {
      * model, count and result key are the header's; the seed gives the public half; the epoch and the header's
      * sealing key agree with the document in {@code key_evidence}; the state agrees with {@code body}, {@code
      * receipt} and {@code refusal}, whose signatures verify; {@code replaces} names another batch. As in
-     * ordinary JSON, the last of a repeated member counts.
+     * ordinary JSON, the last of a repeated member counts. Its values may take {@code memory} bytes. How long the file may
+     * be is known before it is read.
      */
-    static JobFile decode(byte[] raw, Limits limits) throws IOException {
-        if (raw.length > limits.bytes) { throw invalid("the job file is too large"); }
-        StrictJson.Document read = json(raw, limits, "the job file");
+    static JobFile decode(byte[] raw, long memory) throws IOException {
+        StrictJson.Document read = json(raw, memory, "the job file");
         if (read == null) { throw invalid("the job file is not JSON"); }
         if (!(read.value instanceof JsonObject document)) { throw invalid("the job file must be an object"); }
         if (document.has("v")) { checkVersion(Json.integer(document.get("v"))); }
@@ -333,7 +363,7 @@ final class JobFile {
                 text(kept.get("att"), "key_evidence.att"), bytes(kept.get("custody_list"), "key_evidence.custody_list"),
                 bytes(kept.get("custody_bundle"), "key_evidence.custody_bundle"));
         if (evidence.document.length <= EpochDocument.MAX_BYTES) {
-            json(evidence.document, limits, "key_evidence.document"); // to the next check it would be no document at all
+            json(evidence.document, memory, "key_evidence.document"); // to the next check it would be no document at all
         }
         checkEpoch(evidence, parsed, epoch, signingKey, sealNotAfter, openNotAfter);
         BatchView view = new BatchView(header, enc, epoch, signingKey);

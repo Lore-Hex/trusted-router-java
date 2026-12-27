@@ -20,9 +20,10 @@ import java.time.Duration;
  * -Xmx}) raises the size, up to 2 GiB with 16 GiB of memory, and what the values may take, but neither their number nor
  * their levels. Where you expect large answers, make smaller batches.
  *
- * <p>A job file that is opened may be 64 MiB long, and by the same estimate its values, nearly all of them your names for
- * the requests, may take a sixteenth of that memory. {@link SealedJobFileException} with the reason {@code too_large} says
- * that they would take more. That is nothing against the file: keep it, and open it in a process with more memory.
+ * <p>A job file that is opened may take a sixteenth of that memory with its values, by the same estimate. Nearly all of
+ * them are your names for the requests. {@link SealedJobFileException} with the reason {@code too_large} says that it takes
+ * more, and nothing else about the file: keep it, and open it in a process with more memory. In every process it may be 64
+ * MiB long, with 8 KiB of that left for what becomes of the batch, and a longer one is {@code job_file_invalid}.
  *
  * <p>The limits leave room for the library's own work on one read. What your program holds at that time, such as many
  * results at once or the answers to other reads, comes on top.

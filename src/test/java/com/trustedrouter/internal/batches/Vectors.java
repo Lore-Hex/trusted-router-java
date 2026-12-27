@@ -136,12 +136,16 @@ final class Vectors {
 
     /** A job file, read within the limits of one that is opened. */
     static JobFile jobOf(byte[] raw) throws IOException {
-        return JobFile.decode(raw, JobFile.Limits.OPENED);
+        return JobFile.decode(raw, JobFile.Limits.OPENED.memory());
     }
 
     /** The stored body of a create. */
     static CreateBody bodyOf(byte[] raw) throws SealedFormatException {
-        return CreateBody.parse(raw, StrictJson.MAX_MEMORY);
+        try {
+            return CreateBody.parse(raw, StrictJson.MAX_MEMORY);
+        } catch (StrictJson.TooMuch over) {
+            throw new AssertionError(over);
+        }
     }
 
     static byte[] b64(String text) {

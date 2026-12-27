@@ -61,7 +61,7 @@ class Disk {
     /** What came of reading a file. */
     enum Kind { READ, MISSING, TOO_LARGE, UNFIT }
 
-    /** The bytes and the file that they are from, or why there are none. */
+    /** The bytes and the file that they are from, or why there are none. Of a file that is too large it has the size. */
     static final class Read {
         final Kind kind;
         final byte[] data;
@@ -234,7 +234,7 @@ class Disk {
         try {
             Info named = look(file);
             if (!named.isRegular) { return new Read(Kind.UNFIT, null, null); }
-            if (named.size > limit) { return new Read(Kind.TOO_LARGE, null, null); }
+            if (named.size > limit) { return new Read(Kind.TOO_LARGE, null, named); }
             byte[] data = whole(() -> content(file, (int) named.size));
             boolean unchanged = data.length == named.size
                     && Arrays.equals(data, whole(() -> content(file, (int) named.size))) && named.isUnchanged(look(file));

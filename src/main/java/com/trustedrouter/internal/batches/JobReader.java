@@ -10,7 +10,6 @@ import com.trustedrouter.batches.SealedBatchReadException;
 import com.trustedrouter.batches.SealedBatchReadException.Outcome;
 import com.trustedrouter.batches.SealedBatchResult;
 import com.trustedrouter.batches.SealedBatchResults;
-import com.trustedrouter.batches.SealedBatchState;
 import com.trustedrouter.batches.SealedBatchStatus;
 import com.trustedrouter.batches.SealedBatchSummary;
 import com.trustedrouter.batches.SealedCheckException;
@@ -64,6 +63,14 @@ final class JobReader {
         public String toString() { return "Answer[]"; }
     }
 
+    /** What is at the path that a job has for the file of the one that it replaces. */
+    private enum Found {
+        ITS_FILE,
+        /** It takes more memory than it may here, so nobody has looked at what is in it. */
+        NOT_READ,
+        NOTHING
+    }
+
     /**
      * How a job stands after a read of its own: what is told of the answer, and the job file as it is by then. The answer
      * itself can be large, and it is gone before that of another batch is read.
@@ -75,9 +82,18 @@ final class JobReader {
         private SealedBatchSummary summary;
         private boolean receiptVerified;
         private Double retryAfter;
+        /** The batch that the job replaces, or null. */
+        private ReplacedBatch replaced;
+        /** What its report has no word for. */
+        private Found replacedFile;
 
         private Standing(JobFile job) {
             this.job = job;
+        }
+
+        private SealedBatchStatus shown() {
+            return new SealedBatchStatus(job.view.batchId, job.state, status, counts, summary, receiptVerified, replaced,
+                    retryAfter);
         }
     }
 
@@ -217,6 +233,10 @@ final class JobReader {
 
     /** One read of the job, and one of the batch that it replaces. The job file says afterwards what was proven. */
     SealedBatchStatus refresh(JobPlace place, JobFile held, CallTime time, History history) throws IOException {
+        return standing(place, held, time, history).shown();
+    }
+
+    private Standing standing(JobPlace place, JobFile held, CallTime time, History history) throws IOException {
         Standing own = new Standing(held);
         try {
             readOwn(place, own, time);
@@ -224,11 +244,11 @@ final class JobReader {
             if (history.original == null) { throw unusable; }
             // The job has no usable answer of its own. What is known of the batch that it replaces is
             // reported all the same.
-            throw withReplaced(unusable, replacedReport(place, history), own.job.state);
+            readReplaced(place, own, history);
+            throw withReplaced(unusable, own);
         }
-        ReplacedBatch replaced = history.original == null ? null : replacedReport(place, history);
-        return new SealedBatchStatus(own.job.view.batchId, own.job.state, own.status, own.counts, own.summary,
-                own.receiptVerified, replaced, own.retryAfter);
+        if (history.original != null) { readReplaced(place, own, history); }
+        return own;
     }
 
     /**
@@ -267,14 +287,22 @@ final class JobReader {
     }
 
     /** The same error, with what was found of the batch that the job replaces. */
-    private static SealedBatchException withReplaced(SealedBatchException error, ReplacedBatch report, SealedBatchState state) {
-        String where = report.isJobFileFound() ? "its job file is " + report.getJobFile()
-                : "its job file (" + report.getJobFile() + ") cannot be found: to open that batch's answers put the original job "
-                        + "file back, and supply its result key if that was kept elsewhere";
+    private static SealedBatchException withReplaced(SealedBatchException error, Standing own) {
+        ReplacedBatch report = own.replaced;
+        String where;
+        if (own.replacedFile == Found.ITS_FILE) {
+            where = "its job file is " + report.getJobFile();
+        } else if (own.replacedFile == Found.NOT_READ) {
+            where = "the file at " + report.getJobFile() + ", where its job file was, takes too much memory to be looked at in "
+                    + "this process";
+        } else {
+            where = "its job file (" + report.getJobFile() + ") cannot be found: to open that batch's answers put the original "
+                    + "job file back, and supply its result key if that was kept elsewhere";
+        }
         String more;
         if (report.isAccepted()) {
             more = " The batch this job replaces (" + report.getBatchId() + ") was accepted after all, by something its epoch "
-                    + "signed; " + where + ". This job's own state is still " + state + ".";
+                    + "signed; " + where + ". This job's own state is still " + own.job.state + ".";
         } else if (report.isAnswerTooLarge()) {
             more = " Whether the batch this job replaces (" + report.getBatchId() + ") was accepted is not known: "
                     + CreateErrors.TOO_LARGE;
@@ -301,7 +329,7 @@ final class JobReader {
      * The batch that this job replaces, read by its id with its own header and encapsulation and checked with
      * its own epoch's key. Its files stay as they are.
      */
-    private ReplacedBatch replacedReport(JobPlace place, History history) throws IOException {
+    private void readReplaced(JobPlace place, Standing own, History history) throws IOException {
         JobFile.Replaces replaces = history.original;
         Proof proof = null;
         boolean tooLarge = false;
@@ -312,20 +340,26 @@ final class JobReader {
         }
         String evidence = history.evidence(proof);
         // Beside this job, or from the process's own folder. The system resolves both.
-        boolean found = isJobFile(place.file().getParent(), replaces) || isJobFile(Path.of(""), replaces);
-        return new ReplacedBatch(replaces.view().batchId, replaces.jobFile(), evidence != null, found, evidence, tooLarge);
+        own.replacedFile = jobFile(place.file().getParent(), replaces);
+        if (own.replacedFile != Found.ITS_FILE) {
+            Found fromHere = jobFile(Path.of(""), replaces);
+            if (fromHere != Found.NOTHING) { own.replacedFile = fromHere; }
+        }
+        own.replaced = new ReplacedBatch(replaces.view().batchId, replaces.jobFile(), evidence != null,
+                own.replacedFile != Found.NOTHING, evidence, tooLarge);
     }
 
-    private boolean isJobFile(Path from, JobFile.Replaces replaces) {
+    private Found jobFile(Path from, JobFile.Replaces replaces) {
         try {
             // An absolute path stays what it is. This process may never have opened the file, so it has its limits.
             JobFile old = folder.files.read(JobPlace.of(from.resolve(replaces.jobFile())));
-            return replaces.view().batchId.equals(old.view.batchId) && replaces.view().isSameEpoch(old.view);
+            boolean isIts = replaces.view().batchId.equals(old.view.batchId) && replaces.view().isSameEpoch(old.view);
+            return isIts ? Found.ITS_FILE : Found.NOTHING;
         } catch (SealedJobFileException notOpened) {
             // A file that takes more memory than it may here is in its place, and nobody has to put another one there.
-            return notOpened.getReason().equals(ApiAnswers.TOO_LARGE);
+            return notOpened.getReason().equals(ApiAnswers.TOO_LARGE) ? Found.NOT_READ : Found.NOTHING;
         } catch (IOException | InvalidPathException notThatFile) {
-            return false;
+            return Found.NOTHING;
         }
     }
 
@@ -342,7 +376,8 @@ final class JobReader {
 
     /** One read of a wait, and the pause before the next one. A status that is no end is gone before that comes. */
     private Waited readAndPause(JobPlace place, JobFile job, CallTime time, History history, long pause) throws IOException {
-        SealedBatchStatus status = refresh(place, job, time, history);
+        Standing own = standing(place, job, time, history);
+        SealedBatchStatus status = own.shown();
         if (status.isEnded()) { return new Waited(job, status); }
         JobFile next = null;
         if (time.allowsAfter(CallTime.pause(status.getRetryAfterSeconds(), pause))) {
@@ -353,7 +388,7 @@ final class JobReader {
             SealedBatchReadException error = ended("the job had not ended, and no further read fits in the time allowed "
                     + "(its status was " + Codes.named(status.getStatus()) + ", as the gateway said it; not signed)",
                     "timeout", Outcome.TIMEOUT, 0);
-            throw status.getReplaced() == null ? error : withReplaced(error, status.getReplaced(), status.getState());
+            throw own.replaced == null ? error : withReplaced(error, own);
         }
         return new Waited(next, null);
     }

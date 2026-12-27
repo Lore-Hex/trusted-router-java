@@ -109,8 +109,8 @@ class SmallHeapTest {
         stored.add("custom_ids", ids);
         ids.set(0, new JsonPrimitive("x".repeat((int) (jobMemory - StandInGateway.memoryOf(stored)))));
         byte[] raw = JsonText.ascii(stored);
-        assertThat(JobFile.decode(raw, new JobFile.Limits(raw.length, jobMemory)).customIds).hasSize(1);
-        refused("too_large", () -> JobFile.decode(raw, new JobFile.Limits(raw.length, jobMemory - 1)));
+        assertThat(JobFile.decode(raw, jobMemory).customIds).hasSize(1);
+        refused("too_large", () -> JobFile.decode(raw, jobMemory - 1));
         Files.write(world.file("large.json"), raw);
         return large;
     }

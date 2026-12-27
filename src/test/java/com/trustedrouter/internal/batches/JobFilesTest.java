@@ -62,15 +62,14 @@ class JobFilesTest {
         return (SealedJobFileException) error;
     }
 
-    /** The blanks after it are for its size alone. */
+    /** The blanks after it are for its length alone. This is a process with much memory, and JobSizeTest has one with less. */
     @Test
-    void aJobFileIsReadUpToItsLimit() throws Exception {
-        Files.write(file, Vectors.filled(job.encode(), JobFile.MAX_BYTES));
-        same(FILES.read(JobPlace.of(file)), job);
+    void aJobFileMayBe64MebibytesLong() throws Exception {
+        JobFiles files = new JobFiles(Disk.SYSTEM, new JobFile.Limits(JobFile.Limits.OPENED.bytes(), 1 << 28));
+        Files.write(file, Vectors.filled(job.encode(), 64 << 20));
+        same(files.read(JobPlace.of(file)), job);
         Files.write(file, new byte[] {' '}, StandardOpenOption.APPEND);
-        refusedAt(file, "job_file_invalid", "too large", () -> FILES.read(JobPlace.of(file)));
-        // One that was open before is read whatever its size.
-        same(FILES.read(JobPlace.of(file), job.view.batchId), job);
+        refusedAt(file, "job_file_invalid", "too large", () -> files.read(JobPlace.of(file)));
     }
 
     @Test
@@ -138,7 +137,7 @@ class JobFilesTest {
     @Test
     void aJobFileIsChangedWholeAndOnlyWhileItHoldsItsOwnJob() throws Exception {
         JobPlace place = JobPlace.of(file);
-        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
+        FILES.writeNew(place, job.checkedBytes(Long.MAX_VALUE));
         same(FILES.read(place, job.view.batchId), job);
         String receipt = JobFileTest.accepted().receipt;
         JobFiles.Changed changed = FILES.update(place, job.view.batchId, current -> current.accepted(receipt));
@@ -164,7 +163,7 @@ class JobFilesTest {
     @Test
     void aJobFileIsSyncedBeforeItTakesTheOldOnesPlaceAndItsFolderAfterwards() throws Exception {
         JobPlace place = JobPlace.of(file);
-        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
+        FILES.writeNew(place, job.checkedBytes(Long.MAX_VALUE));
         List<String> steps = new ArrayList<>();
         JobFiles files = new JobFiles(new Disk() {
             @Override
@@ -194,6 +193,8 @@ class JobFilesTest {
     void theBodyHasTheNameThatBelongsToTheJobFile() throws Exception {
         Path elsewhere = Files.write(folder.resolve("renamed.json"), job.encode());
         refusedAt(elsewhere, "job_file_invalid", "companion name", () -> FILES.read(JobPlace.of(elsewhere)));
+        refusedAt(elsewhere, "job_file_invalid", "companion name",
+                () -> FILES.read(JobPlace.of(elsewhere), job.view.batchId));
     }
 
     /** While this process writes a file, another program saves one, so many times. */
@@ -222,7 +223,7 @@ class JobFilesTest {
         JobPlace place = JobPlace.of(file);
         JobFiles.Change accept = current -> current.isAccepted() ? null : current.accepted(null);
         // It saves that the job is accepted: then nothing is left to change.
-        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
+        FILES.writeNew(place, job.checkedBytes(Long.MAX_VALUE));
         JobFile theirs = withoutIds(job).accepted(null);
         JobFiles.Changed changed = meanwhile(1, () -> Files.write(file, theirs.encode())).update(place, job.view.batchId, accept);
         same(changed.before(), theirs);
@@ -249,7 +250,7 @@ class JobFilesTest {
                 job.sealNotAfter, job.openNotAfter, job.evidence, job.body, null, job.customIds);
         assertThat(other.view.batchId).isNotEqualTo(job.view.batchId);
         assertThat(other.encode()).hasSameSizeAs(job.encode());
-        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
+        FILES.writeNew(place, job.checkedBytes(Long.MAX_VALUE));
         Path own = folder.resolve("own");
         Path others = Files.write(folder.resolve("others"), other.encode());
         JobFiles files = new JobFiles(new Disk() {
@@ -285,7 +286,7 @@ class JobFilesTest {
     @Test
     void aJobFileThatKeepsChangingIsLeftToTheOtherProgram() throws Exception {
         JobPlace place = JobPlace.of(file);
-        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
+        FILES.writeNew(place, job.checkedBytes(Long.MAX_VALUE));
         AtomicInteger saved = new AtomicInteger();
         JobFiles files = meanwhile(100, () -> Files.write(file,
                 (saved.incrementAndGet() % 2 == 0 ? job : withoutIds(job)).encode()));
@@ -315,7 +316,7 @@ class JobFilesTest {
     @Test
     void theChangeOfAnotherThreadWaitsUntilTheFirstHasItsName() throws Exception {
         JobPlace place = JobPlace.of(file);
-        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
+        FILES.writeNew(place, job.checkedBytes(Long.MAX_VALUE));
         Thread accepting = new Thread(() -> change(place, current -> current.accepted(null)));
         JobFiles first = new JobFiles(new Disk() {
             @Override

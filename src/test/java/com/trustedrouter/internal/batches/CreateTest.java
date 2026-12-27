@@ -132,7 +132,10 @@ class CreateTest {
                 .containsExactly("first", "second", "third");
     }
 
-    /** A process with little memory needs it to save what becomes of the batch. */
+    /**
+     * A process with little memory needs it to save what becomes of the batch. This is the library's own list: the texts
+     * are made here when they are asked for. A list of the caller's is held during the whole call, with what is in it.
+     */
     @Test
     void theRequestsAreNotHeldAnyMoreWhenTheyAreSent() throws Exception {
         List<WeakReference<byte[]>> texts = new ArrayList<>();

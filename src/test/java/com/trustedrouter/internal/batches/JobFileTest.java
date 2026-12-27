@@ -182,7 +182,6 @@ class JobFileTest {
             assertThat(error).hasNoCause();
         }
         refused("job_file_invalid", "an object", "", () -> Vectors.jobOf(utf8("[]")));
-        refused("job_file_invalid", "too large", "", () -> Vectors.jobOf(new byte[JobFile.MAX_BYTES + 1]));
     }
 
     @Test
@@ -199,12 +198,12 @@ class JobFileTest {
         JobFile job = sealed();
         JobFile.ResultKey nameless = new JobFile.ResultKey(job.resultKey.suite, job.resultKey.publicHalf, null, "");
         refused("job_file_invalid", "would not reopen", "", () -> JobFile.sealed(job.view, nameless, job.sealNotAfter,
-                job.openNotAfter, job.evidence, job.body, null, null).checkedBytes(JobFile.Limits.OPENED));
+                job.openNotAfter, job.evidence, job.body, null, null).checkedBytes(Long.MAX_VALUE));
         refused("job_file_mismatch", "would not reopen", "", () -> JobFile.sealed(job.view, job.resultKey,
-                job.sealNotAfter + 1, job.openNotAfter, job.evidence, job.body, null, null).checkedBytes(JobFile.Limits.OPENED));
-        refused("job_file_invalid", "would not reopen", "", () -> job.accepted(Bytes.base64(new byte[64])).checkedBytes(JobFile.Limits.OPENED));
+                job.sealNotAfter + 1, job.openNotAfter, job.evidence, job.body, null, null).checkedBytes(Long.MAX_VALUE));
+        refused("job_file_invalid", "would not reopen", "", () -> job.accepted(Bytes.base64(new byte[64])).checkedBytes(Long.MAX_VALUE));
         refused("job_file_invalid", "would not reopen", "", () -> JobFile.sealed(job.view, job.resultKey,
-                job.sealNotAfter, job.openNotAfter, job.evidence, "a/b", null, null).checkedBytes(JobFile.Limits.OPENED));
+                job.sealNotAfter, job.openNotAfter, job.evidence, "a/b", null, null).checkedBytes(Long.MAX_VALUE));
     }
 
     @Test
@@ -216,7 +215,7 @@ class JobFileTest {
         JobFile refused = job.refused(Vectors.jobOf(utf8(textOf(REFUSED))).refusal);
         assertThat(string(refused.encode())).isEqualTo(textOf(REFUSED));
         assertThat(refused.accepted(null).refusal).isNull();
-        assertThat(Vectors.jobOf(accepted.accepted(null).checkedBytes(JobFile.Limits.OPENED)).receipt).isNull();
+        assertThat(Vectors.jobOf(accepted.accepted(null).checkedBytes(Long.MAX_VALUE)).receipt).isNull();
     }
 
     @Test

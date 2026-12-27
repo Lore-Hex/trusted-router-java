@@ -180,7 +180,7 @@ final class World {
                 new SealingEvidence(document, epoch.token(document), list, Vectors.utf8("{}")),
                 JobPlace.bodyName(file(name)), replaces, null);
         Files.write(body(name), body);
-        Files.write(file(name), job.checkedBytes(JobFile.Limits.OPENED));
+        Files.write(file(name), job.checkedBytes(Long.MAX_VALUE));
         StandInGateway.Job held = gateway.open(body);
         return new Given(batches().open(file(name), external), held);
     }

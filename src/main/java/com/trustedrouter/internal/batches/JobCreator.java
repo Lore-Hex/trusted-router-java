@@ -216,8 +216,9 @@ final class JobCreator {
     // --- a new batch --------------------------------------------------------------------------------------------------
 
     /**
-     * Makes a batch and settles its create. By the time that it is sent, nothing is held any more of what it was made
-     * from: the rest of the work needs that memory.
+     * Makes a batch and settles its create. By the time that it is sent, the library has let go of its own list of the
+     * requests, of the job file's bytes and of the first copy of the body: the rest of the work needs that memory. What
+     * the caller gave is still held.
      */
     JobFile create(JobPlace place, JobPlace replaces, NewBatch batch, Duration allowed) throws IOException {
         Made made = made(place, replaces, batch);

@@ -35,12 +35,11 @@ final class JobFolder {
             header = new Header(seal.suite, seal.epoch, create.endpoint, create.model, seal.count,
                     job.view.parsed.owner, seal.sealId, seal.resultSuite, seal.resultPublic, create.pool).encode();
             enc = seal.enc;
+        } catch (StrictJson.TooMuch over) {
+            throw new SealedJobFileException("the stored body " + over.limit + ", the limit in this process. That says nothing "
+                    + "against the file: keep both files, and send it again from a process with more memory (-Xmx)",
+                    ApiAnswers.TOO_LARGE, file.toString());
         } catch (SealedFormatException broken) {
-            if (broken.getReason().equals(ApiAnswers.TOO_LARGE)) {
-                throw new SealedJobFileException(broken.getDetail() + ", the limit in this process. That says nothing against "
-                        + "the file: keep both files, and send it again from a process with more memory (-Xmx)",
-                        broken.getReason(), file.toString());
-            }
             throw new SealedJobFileException("the stored body is not a sealed create (" + broken.getReason()
                     + "); it is not sent", "body_invalid", file.toString());
         }

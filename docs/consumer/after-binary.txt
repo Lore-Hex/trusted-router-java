@@ -197,6 +197,7 @@ com/trustedrouter/internal/batches/JobFiles.class
 com/trustedrouter/internal/batches/JobFolder.class
 com/trustedrouter/internal/batches/JobPlace.class
 com/trustedrouter/internal/batches/JobReader$Answer.class
+com/trustedrouter/internal/batches/JobReader$Found.class
 com/trustedrouter/internal/batches/JobReader$History.class
 com/trustedrouter/internal/batches/JobReader$Proof.class
 com/trustedrouter/internal/batches/JobReader$Standing.class
