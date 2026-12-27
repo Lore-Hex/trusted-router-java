@@ -30,7 +30,7 @@ public final class BatchRuntime {
 
     private BatchRuntime(Machine machine, Gateway gateway, RecipientChecker checker, PlainBatches plain) {
         this.machine = machine;
-        this.folder = new JobFolder(machine.disk());
+        this.folder = new JobFolder(machine);
         this.reader = new JobReader(machine, gateway, folder);
         this.creator = new JobCreator(machine, gateway, checker, folder, reader);
         this.plain = plain;

@@ -20,8 +20,11 @@ import java.util.List;
 final class SmallHeapProgram {
     /** Less than an answer that fills a limit takes by itself: 14 MiB for its values, and 15 for its bytes. */
     private static final long LITTLE = 5 << 20;
-    /** What is in use at the beginning of each read, once all is cleared away that nobody holds any more. */
-    private static final List<Long> HELD = new ArrayList<>();
+    /** The reads of one part, of which the first is one of the job's own batch. */
+    private static final List<Held> HELD = new ArrayList<>();
+
+    /** What is in use when a read of this batch begins, once all is cleared away that nobody holds any more. */
+    private record Held(String batchId, long bytes) {}
 
     private SmallHeapProgram() {}
 
@@ -30,14 +33,14 @@ final class SmallHeapProgram {
         LiveGateway live = new LiveGateway(
                 new Transport(TrustedRouterOptions.builder().apiKey("unit-caller").baseUrl(given[0]).build()).singleSender());
         if (given.length == 1) {
-            say(live.readLimit() + " " + live.readMemory());
+            say(live.readLimit() + " " + live.readMemory() + " " + JobFile.Limits.OPENED.memory());
             return;
         }
         Gateway noting = new AnotherGateway(live) {
             @Override
             public Reply read(BatchView view) throws IOException {
                 System.gc();
-                HELD.add(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
+                HELD.add(new Held(view.batchId, Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()));
                 return super.read(view);
             }
         };
@@ -48,6 +51,7 @@ final class SmallHeapProgram {
                 case "refresh" -> say(part + told(job.refresh()));
                 case "await" -> say(part + told(job.await(Duration.ofDays(1))));
                 case "refused" -> refused(job);
+                case "saved" -> say(part + " " + job.refresh().getState());
                 case "results" -> results(job.results());
                 default -> say("verified " + job.verify(Files.readAllBytes(Path.of(part))).getCount());
             }
@@ -76,13 +80,17 @@ final class SmallHeapProgram {
         HELD.clear();
     }
 
-    /** Says how much more was in use at a later read of a part than at its first, unless that is little. */
+    /** Says when more was in use at a later read of a part than at its first, unless that is little. */
     private static String held() {
-        StringBuilder more = new StringBuilder();
-        for (long use : HELD) {
-            if (use - HELD.get(0) > LITTLE) { more.append(", with ").append(use - HELD.get(0)).append(" bytes held"); }
+        StringBuilder said = new StringBuilder();
+        for (Held later : HELD) {
+            long more = later.bytes - HELD.get(0).bytes;
+            if (more > LITTLE) {
+                said.append(later.batchId.equals(HELD.get(0).batchId) ? ", with " + more + " bytes held at the next read"
+                        : ", with something held while the replaced batch was read");
+            }
         }
         HELD.clear();
-        return more.toString();
+        return said.toString();
     }
 }

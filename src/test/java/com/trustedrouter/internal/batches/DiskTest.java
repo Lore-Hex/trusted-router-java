@@ -55,7 +55,7 @@ class DiskTest {
     }
 
     private static void write(Disk disk, Path file, String text) throws IOException {
-        new JobFiles(disk).writeNew(JobPlace.of(file), utf8(text));
+        new JobFiles(disk, JobFile.Limits.OPENED).writeNew(JobPlace.of(file), utf8(text));
     }
 
     private static void linkTo(Path link, Path target) throws IOException {
@@ -300,7 +300,7 @@ class DiskTest {
         linkTo(folder.resolve("link"), file);
         assertThat(looking.read(folder.resolve("link"), 100).kind).isEqualTo(Disk.Kind.UNFIT);
         refused("job_file_invalid", "regular file", "",
-                () -> new JobFiles(Disk.SYSTEM).read(JobPlace.of(folder.resolve("link"))));
+                () -> new JobFiles(Disk.SYSTEM, JobFile.Limits.OPENED).read(JobPlace.of(folder.resolve("link"))));
     }
 
     /** Runs something once, just before the file is opened. */

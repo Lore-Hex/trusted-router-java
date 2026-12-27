@@ -28,11 +28,11 @@ class JobFileTest {
     }
 
     static JobFile sealed() throws Exception {
-        return JobFile.decode(utf8(textOf("x25519_sealed")));
+        return Vectors.jobOf(utf8(textOf("x25519_sealed")));
     }
 
     static JobFile accepted() throws Exception {
-        return JobFile.decode(utf8(textOf("x25519_accepted")));
+        return Vectors.jobOf(utf8(textOf("x25519_accepted")));
     }
 
     private static byte[] changed(String variant, Consumer<JsonObject> edit) {
@@ -44,11 +44,11 @@ class JobFileTest {
     }
 
     private static void refusedFor(String variant, String detail, Consumer<JsonObject> edit) {
-        refused("job_file_invalid", detail, variant, () -> JobFile.decode(changed(variant, edit)));
+        refused("job_file_invalid", detail, variant, () -> Vectors.jobOf(changed(variant, edit)));
     }
 
     private static void mismatched(String variant, String detail, Consumer<JsonObject> edit) {
-        refused("job_file_mismatch", detail, variant, () -> JobFile.decode(changed(variant, edit)));
+        refused("job_file_mismatch", detail, variant, () -> Vectors.jobOf(changed(variant, edit)));
     }
 
     private static final String SEALED = "x25519_sealed";
@@ -63,7 +63,7 @@ class JobFileTest {
 
     @Test
     void aFormThatIsWrongInOneMemberIsRefused() {
-        refused("job_file_invalid", "whole number", "", () -> JobFile.decode(
+        refused("job_file_invalid", "whole number", "", () -> Vectors.jobOf(
                 utf8(textOf(SEALED).replace("\"count\":3", "\"count\":3.0"))));
         refusedFor(SEALED, "result_key must hold", d -> d.getAsJsonObject("result_key").addProperty("note", "x"));
         refusedFor(SEALED, "exactly one", d -> d.getAsJsonObject("result_key").remove("private_seed"));
@@ -132,7 +132,7 @@ class JobFileTest {
             d.getAsJsonObject("result_key").addProperty("private_seed", seed);
             d.getAsJsonObject("result_key").addProperty("public_key", publicHalf);
         });
-        refused("job_file_seed_mismatch", "does not give its public_key", "", () -> JobFile.decode(
+        refused("job_file_seed_mismatch", "does not give its public_key", "", () -> Vectors.jobOf(
                 changed(SEALED, d -> d.getAsJsonObject("result_key").addProperty("private_seed", seed))));
         mismatched("x25519_replaces", "must not name this batch itself", d -> {
             for (String name : List.of("batch_id", "header", "enc")) { d.getAsJsonObject("replaces").add(name, d.get(name)); }
@@ -175,23 +175,23 @@ class JobFileTest {
         assertThat(string(raw)).contains(seed);
         for (byte[] damaged : List.of(Arrays.copyOf(raw, raw.length - 1), Bytes.concat(utf8("\ufeff"), raw),
                 Bytes.concat(Arrays.copyOf(raw, 40), new byte[] {(byte) 0xff}, Arrays.copyOfRange(raw, 40, raw.length)))) {
-            SealedBatchException error = refused("job_file_invalid", "not JSON", "", () -> JobFile.decode(damaged));
+            SealedBatchException error = refused("job_file_invalid", "not JSON", "", () -> Vectors.jobOf(damaged));
             StringWriter shown = new StringWriter();
             error.printStackTrace(new PrintWriter(shown));
             assertThat(shown + " " + error.getPayload()).doesNotContain(seed);
             assertThat(error).hasNoCause();
         }
-        refused("job_file_invalid", "an object", "", () -> JobFile.decode(utf8("[]")));
-        refused("job_file_invalid", "too large", "", () -> JobFile.decode(new byte[JobFile.MAX_BYTES + 1]));
+        refused("job_file_invalid", "an object", "", () -> Vectors.jobOf(utf8("[]")));
+        refused("job_file_invalid", "too large", "", () -> Vectors.jobOf(new byte[JobFile.MAX_BYTES + 1]));
     }
 
     @Test
     void anotherVersionIsRefusedBeforeAnythingElse() {
-        refused("job_file_version", "version 7, newer than this library's version 1", "", () -> JobFile.decode(utf8("{\"v\":7}")));
+        refused("job_file_version", "version 7, newer than this library's version 1", "", () -> Vectors.jobOf(utf8("{\"v\":7}")));
         for (String other : List.of("1e0", "1.0", "0", "true", "null", "\"1\"", "-1", "9007199254740993")) {
-            refused("job_file_version", "reads job files of version 1", other, () -> JobFile.decode(utf8("{\"v\":" + other + "}")));
+            refused("job_file_version", "reads job files of version 1", other, () -> Vectors.jobOf(utf8("{\"v\":" + other + "}")));
         }
-        refused("job_file_invalid", "must hold v, batch_id", "", () -> JobFile.decode(utf8("{}")));
+        refused("job_file_invalid", "must hold v, batch_id", "", () -> Vectors.jobOf(utf8("{}")));
     }
 
     @Test
@@ -199,12 +199,12 @@ class JobFileTest {
         JobFile job = sealed();
         JobFile.ResultKey nameless = new JobFile.ResultKey(job.resultKey.suite, job.resultKey.publicHalf, null, "");
         refused("job_file_invalid", "would not reopen", "", () -> JobFile.sealed(job.view, nameless, job.sealNotAfter,
-                job.openNotAfter, job.evidence, job.body, null, null).checkedBytes());
+                job.openNotAfter, job.evidence, job.body, null, null).checkedBytes(JobFile.Limits.OPENED));
         refused("job_file_mismatch", "would not reopen", "", () -> JobFile.sealed(job.view, job.resultKey,
-                job.sealNotAfter + 1, job.openNotAfter, job.evidence, job.body, null, null).checkedBytes());
-        refused("job_file_invalid", "would not reopen", "", () -> job.accepted(Bytes.base64(new byte[64])).checkedBytes());
+                job.sealNotAfter + 1, job.openNotAfter, job.evidence, job.body, null, null).checkedBytes(JobFile.Limits.OPENED));
+        refused("job_file_invalid", "would not reopen", "", () -> job.accepted(Bytes.base64(new byte[64])).checkedBytes(JobFile.Limits.OPENED));
         refused("job_file_invalid", "would not reopen", "", () -> JobFile.sealed(job.view, job.resultKey,
-                job.sealNotAfter, job.openNotAfter, job.evidence, "a/b", null, null).checkedBytes());
+                job.sealNotAfter, job.openNotAfter, job.evidence, "a/b", null, null).checkedBytes(JobFile.Limits.OPENED));
     }
 
     @Test
@@ -213,10 +213,10 @@ class JobFileTest {
         JobFile accepted = job.accepted(accepted().receipt);
         assertThat(accepted.body).isNull();
         assertThat(string(accepted.encode())).isEqualTo(textOf("x25519_accepted"));
-        JobFile refused = job.refused(JobFile.decode(utf8(textOf(REFUSED))).refusal);
+        JobFile refused = job.refused(Vectors.jobOf(utf8(textOf(REFUSED))).refusal);
         assertThat(string(refused.encode())).isEqualTo(textOf(REFUSED));
         assertThat(refused.accepted(null).refusal).isNull();
-        assertThat(JobFile.decode(accepted.accepted(null).checkedBytes()).receipt).isNull();
+        assertThat(Vectors.jobOf(accepted.accepted(null).checkedBytes(JobFile.Limits.OPENED)).receipt).isNull();
     }
 
     @Test

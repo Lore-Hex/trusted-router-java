@@ -15,6 +15,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.trustedrouter.batches.Batches.ExternalResultKey;
 import com.trustedrouter.batches.ReplacedBatch;
 import com.trustedrouter.batches.SealedBatchException;
@@ -188,7 +189,7 @@ class JobReadsTest {
     void aReceiptThatAnotherProgramSavesMeanwhileStays() throws Exception {
         World.Given given = world.sealed();
         given.batch().ended = true; // so this read gives no receipt
-        JobFile job = JobFile.decode(Files.readAllBytes(world.file()));
+        JobFile job = Vectors.jobOf(Files.readAllBytes(world.file()));
         byte[] saved = job.accepted(StandInGateway.seal(given.batch()).get("receipt").getAsString()).encode();
         meanwhile(saved, true);
         SealedBatchJob opened = world.batches().open(world.file());
@@ -199,7 +200,7 @@ class JobReadsTest {
     @Test
     void aReceiptIsAddedToAnAcceptanceWithoutOneThatAnotherProgramSavesMeanwhile() throws Exception {
         World.Given given = world.sealed();
-        meanwhile(JobFile.decode(Files.readAllBytes(world.file())).accepted(null).encode(), false);
+        meanwhile(Vectors.jobOf(Files.readAllBytes(world.file())).accepted(null).encode(), false);
         assertThat(world.batches().open(world.file()).refresh().getState()).isEqualTo(SealedBatchState.ACCEPTED);
         assertThat(world.stored().get("receipt")).isEqualTo(StandInGateway.seal(given.batch()).get("receipt"));
     }
@@ -481,6 +482,29 @@ class JobReadsTest {
         assertThat(gateway.asked).hasSize(2);
     }
 
+    /** The first of these answers is not genuine, and while it is checked its number is asked for. */
+    @Test
+    void anInterruptEndsTheSearchForAProofBetweenOneAnswerAndTheNext() throws Exception {
+        StandInGateway.Job batch = world.accepted().batch();
+        JsonArray answers = gateway.answersOf(batch);
+        JsonObject first = StandInGateway.answerOf(batch, 0, other, "", "{}", batch.view.parsed.resultPublic);
+        answers.set(0, first);
+        JsonObject read = finished(batch, gateway.summaryOf(batch, other, Holder.AS_IT_IS), answers);
+        assertThat(JobReader.proofIn(read, batch.view)).isEqualTo(new JobReader.Proof("answer", null));
+        first.add("index", new JsonPrimitive(new Number() {
+            private static final long serialVersionUID = 1L;
+            @Override public int intValue() { return 0; }
+            @Override public long longValue() { return 0; }
+            @Override public float floatValue() { return 0; }
+            @Override public double doubleValue() { return 0; }
+            @Override public String toString() {
+                Thread.currentThread().interrupt();
+                return "0";
+            }
+        }));
+        cancelled(() -> JobReader.proofIn(read, batch.view));
+    }
+
     /** With many answers that check takes a minute or more, so a call can be ended before each of them. */
     @Test
     void theCheckOfTheSignaturesGoesOnFromOneAnswerToTheNext() throws Exception {
@@ -699,11 +723,15 @@ class JobReadsTest {
     @Test
     void theCountsAreGivenUpTo4KiB() throws Exception {
         World.Given given = world.accepted();
-        for (int length : new int[] {4096, 4097}) {
-            JsonObject read = running(given.batch());
-            read.addProperty("request_counts", "x".repeat(length - 2)); // and its quotation marks
-            answersWith(read);
-            assertThat(given.job().refresh().getRequestCounts()).isEqualTo(length > 4096 ? null : read.get("request_counts"));
+        // As the library writes them, in ASCII: six bytes for each letter with an accent, and two for the quotation marks.
+        for (int accents : new int[] {0, 682}) {
+            for (int length : new int[] {4096, 4097}) {
+                JsonObject read = running(given.batch());
+                read.addProperty("request_counts", "\u00e9".repeat(accents) + "x".repeat(length - 6 * accents - 2));
+                answersWith(read);
+                assertThat(given.job().refresh().getRequestCounts())
+                        .isEqualTo(length > 4096 ? null : read.get("request_counts"));
+            }
         }
         JsonObject read = running(given.batch());
         read.remove("request_counts");
@@ -1247,7 +1275,7 @@ class JobReadsTest {
         World.Given beside = replacing("orders.sealed.json", false);
         assertThat(beside.job().refresh().getReplaced().isJobFileFound()).isTrue();
         // What has the name must be that very batch's file, and name its epoch.
-        JobFile.Replaces original = JobFile.decode(Files.readAllBytes(world.file(SECOND))).replaces;
+        JobFile.Replaces original = Vectors.jobOf(Files.readAllBytes(world.file(SECOND))).replaces;
         BatchView view = original.view();
         for (BatchView another : List.of(new BatchView(view.header, view.enc, "0".repeat(32), view.signingKey),
                 new BatchView(view.header, view.enc, view.epoch, new byte[32]), beside.batch().view)) {

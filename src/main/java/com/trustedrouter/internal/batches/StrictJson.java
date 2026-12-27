@@ -38,8 +38,9 @@ final class StrictJson {
      * What Gson and the JDK take at most, in bytes: for any value, more for one that holds others, and for a member
      * with its name. A value in a list can be spelled with two bytes, so this is what bounds it, and not the length of
      * the text. The bytes of a string or a number come on top. While a string is made that has an escape, or a
-     * character outside ASCII, it is there several times over. In a heap over 32 GB, where references are longer, some
-     * values take up to a seventh more.
+     * character outside ASCII, it is there several times over. So it counts for U+007F too, which job files spell as an
+     * escape: read again from our own spelling, no text takes more than it did before. In a heap over 32 GB, where
+     * references are longer, some values take up to a seventh more.
      */
     private static final int VALUE = 100;
     private static final int CONTAINER = 100;
@@ -87,10 +88,13 @@ final class StrictJson {
         private static final long serialVersionUID = 1L;
         /** Serialized limit: what the text has too much of, as the rest of a sentence about it. */
         final String limit;
+        /** Serialized flag: a process with more memory reads the text. The other limits are the same everywhere. */
+        private final boolean isMemory;
 
-        private TooMuch(String limit) {
+        private TooMuch(String limit, boolean isMemory) {
             super(limit);
             this.limit = limit;
+            this.isMemory = isMemory;
         }
     }
 
@@ -139,6 +143,21 @@ final class StrictJson {
         }
     }
 
+    /**
+     * The same within a memory of its own, and a text that takes more is told from one that nobody can read: for that
+     * alone this throws, since a process with more memory reads it.
+     */
+    static Document within(byte[] raw, long maxMemory) throws TooMuch {
+        try {
+            return parse(raw, MAX_VALUES, maxMemory);
+        } catch (TooMuch over) {
+            if (over.isMemory) { throw over; }
+            return null;
+        } catch (NotJson refused) {
+            return null;
+        }
+    }
+
     /** The same for whom it matters which of the two it was: this throws {@link TooMuch} for a text over a limit. */
     static Document parse(byte[] raw, int maxValues, long maxMemory) throws NotJson {
         if (!Bytes.isUtf8(raw)) { throw new NotJson(); }
@@ -162,7 +181,9 @@ final class StrictJson {
     /** Counts what is about to be made. */
     private void take(long bytes) throws TooMuch {
         memory += bytes;
-        if (memory > maxMemory) { throw new TooMuch("has values that would take more than " + maxMemory + " bytes of memory"); }
+        if (memory > maxMemory) {
+            throw new TooMuch("has values that would take more than " + maxMemory + " bytes of memory", true);
+        }
     }
 
     private JsonElement document() throws NotJson {
@@ -226,12 +247,12 @@ final class StrictJson {
     /** A value that has no other inside it, or a container that has just been opened. */
     private JsonElement value() throws NotJson {
         if (at >= raw.length) { throw new NotJson(); }
-        if (++values > maxValues) { throw new TooMuch("has more than " + maxValues + " values"); }
+        if (++values > maxValues) { throw new TooMuch("has more than " + maxValues + " values", false); }
         take(VALUE);
         byte first = raw[at];
         JsonElement value;
         if (first == '{' || first == '[') {
-            if (open.size() >= MAX_DEPTH) { throw new TooMuch("has more than " + MAX_DEPTH + " nested levels"); }
+            if (open.size() >= MAX_DEPTH) { throw new TooMuch("has more than " + MAX_DEPTH + " nested levels", false); }
             take(CONTAINER);
             at++;
             value = first == '{' ? new JsonObject() : new JsonArray();
@@ -302,7 +323,7 @@ final class StrictJson {
             }
             // A byte of a character outside ASCII is negative here.
             if (next >= 0 && next < 0x20) { throw new NotJson(); }
-            if (next < 0 || next == '\\') { plain = false; }
+            if (next < 0 || next == '\\' || next == 0x7f) { plain = false; }
             if (next != '\\') {
                 at++;
                 continue;

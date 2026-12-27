@@ -47,14 +47,23 @@ final class JsonText {
         }
     }
 
+    /** So much of an ASCII text is held at most before it is put where it goes. */
+    private static final int PIECE = 8 * 1024;
+
+    /** What was written last. An ASCII text is not held here for long, any other stays here whole. */
     private final StringBuilder out = new StringBuilder();
     private final boolean ascii;
     private final int limit;
+    /** Where an ASCII text goes, or null while it is only counted. */
+    private final byte[] whole;
+    /** How long the text is without what is still in {@link #out}. */
+    private long length;
     private final Deque<Open> open = new ArrayDeque<>();
 
-    private JsonText(boolean ascii, int limit) {
+    private JsonText(boolean ascii, int limit, byte[] whole) {
         this.ascii = ascii;
         this.limit = limit;
+        this.whole = whole;
     }
 
     /**
@@ -62,7 +71,11 @@ final class JsonText {
      * with one is refused.
      */
     static byte[] utf8(JsonElement value, int limit) throws Refused {
-        return bytes(new JsonText(false, limit).written(value), limit);
+        JsonText written = new JsonText(false, limit, null);
+        written.writeAll(value);
+        byte[] text = written.out.toString().getBytes(StandardCharsets.UTF_8);
+        if (text.length > limit) { throw new Refused(true); }
+        return text;
     }
 
     /** The value in ASCII: every character from U+007F on is an escape, in lower case. */
@@ -70,18 +83,20 @@ final class JsonText {
         return ascii(value, Integer.MAX_VALUE);
     }
 
-    /** The same in at most {@code limit} bytes. */
+    /**
+     * The same in at most {@code limit} bytes. The text is counted first and then written once, into bytes of just its
+     * length. One that grows as it is written is there up to three times over. A job file is written like this too, when
+     * its batch may exist and little memory is left.
+     */
     static byte[] ascii(JsonElement value, int limit) throws Refused {
-        return bytes(new JsonText(true, limit).written(value), limit);
+        JsonText counted = new JsonText(true, limit, null);
+        counted.writeAll(value);
+        JsonText written = new JsonText(true, limit, new byte[Math.toIntExact(counted.length)]);
+        written.writeAll(value);
+        return written.whole;
     }
 
-    private static byte[] bytes(String written, int limit) throws Refused {
-        byte[] text = written.getBytes(StandardCharsets.UTF_8);
-        if (text.length > limit) { throw new Refused(true); }
-        return text;
-    }
-
-    private String written(JsonElement value) throws Refused {
+    private void writeAll(JsonElement value) throws Refused {
         write(value);
         while (!open.isEmpty()) {
             Open inner = open.peek();
@@ -101,10 +116,22 @@ final class JsonText {
             } else {
                 write(inner.items.next());
             }
-            // Each character takes at least one byte.
-            if (out.length() > limit) { throw new Refused(true); }
+            requireFit();
         }
-        return out.toString();
+        requireFit();
+    }
+
+    private void requireFit() throws Refused {
+        if (ascii) { put(); }
+        // Each character takes at least one byte.
+        if (length + out.length() > limit) { throw new Refused(true); }
+    }
+
+    /** Counts what was written last, and puts it where the text goes. In ASCII each character is one byte. */
+    private void put() {
+        for (int at = 0; whole != null && at < out.length(); at++) { whole[(int) length + at] = (byte) out.charAt(at); }
+        length += out.length();
+        out.setLength(0);
     }
 
     private void write(JsonElement value) throws Refused {
@@ -135,6 +162,7 @@ final class JsonText {
             out.append(value.getAsBoolean());
         } else {
             String spelling = value.getAsString();
+            if (spelling.length() > limit) { throw new Refused(true); } // before the check of its form copies it
             // Of Java's numbers some are none in JSON, and any class of the caller's can be one.
             if (!StrictJson.isNumber(spelling)) { throw new Refused(false); }
             out.append(spelling);
@@ -145,6 +173,7 @@ final class JsonText {
         if (text.length() > limit) { throw new Refused(true); }
         out.append('"');
         for (int at = 0; at < text.length(); at++) {
+            if (ascii && out.length() >= PIECE) { put(); }
             char c = text.charAt(at);
             int place = "\"\\\b\f\n\r\t".indexOf(c);
             if (place >= 0) {

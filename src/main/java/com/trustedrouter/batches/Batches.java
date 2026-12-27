@@ -131,7 +131,8 @@ public final class Batches {
      * @return the job, whose create was accepted
      * @throws SealedBatchException.SealingKeyException when the sealing key could not be got, or fails a check
      * @throws SealedFormatException when the batch does not have its form, or does not fit in one create
-     * @throws SealedJobFileException when one of the two names is taken, or a file is not what was written
+     * @throws SealedJobFileException when one of the two names is taken, or a file is not what was written, or the job
+     *     file would take more memory than it may
      * @throws SealedCreateException when the create did not end accepted
      * @throws SealedCryptoUnavailableException when this platform lacks what sealing needs
      * @throws IOException when the system cannot write the files, or the call was ended

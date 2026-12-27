@@ -176,7 +176,7 @@ final class VectorJobs {
                 new SealingEvidence(b64(answer.get("document").getAsString()), answer.get("att").getAsString(),
                         utf8(valid.get("custody_list_json").getAsString()), utf8(valid.get("custody_bundle_json").getAsString())),
                 JobPlace.bodyName(world.file()), null, customIds);
-        Files.write(world.file(), job.checkedBytes());
+        Files.write(world.file(), job.checkedBytes(JobFile.Limits.OPENED));
         Files.writeString(world.body(), entry.text("create_body_json"));
         return world;
     }

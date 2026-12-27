@@ -1709,7 +1709,7 @@
   {
     "id": "job-creator-reopens",
     "file": "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
-    "before": "encoded = job.checkedBytes();",
+    "before": "encoded = folder.files.ofNew(place, job);",
     "after": "encoded = job.encode();",
     "test": "com.trustedrouter.internal.batches.CreateTest.aJobFileThatWouldNotOpenAgainIsNotWritten",
     "group": "batches"
@@ -1750,7 +1750,7 @@
     "id": "job-creator-synced-before-send",
     "file": "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
     "before": "        requireSynced(unsynced == null",
-    "after": "        if (allowed == null) requireSynced(unsynced == null",
+    "after": "        if (batch == null) requireSynced(unsynced == null",
     "test": "com.trustedrouter.internal.batches.CreateFilesTest.withoutASyncOfTheFolderTheBatchIsNotSentAndTheJobStays",
     "group": "batches"
   },
@@ -2269,7 +2269,7 @@
   {
     "id": "job-reader-replaced-job",
     "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
-    "before": "return replaces.view().isSameEpoch(old.view);",
+    "before": "return replaces.view().batchId.equals(old.view.batchId) && replaces.view().isSameEpoch(old.view);",
     "after": "return true;",
     "test": "com.trustedrouter.internal.batches.JobReadsTest.theReplacedBatchsJobFileIsLookedForBesideTheJobFileAndFromHere",
     "group": "batches"
@@ -3557,7 +3557,7 @@
   {
     "id": "job-file-size",
     "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
-    "before": "if (raw.length > MAX_BYTES)",
+    "before": "if (raw.length > limits.bytes)",
     "after": "if (false)",
     "test": "com.trustedrouter.internal.batches.JobFileTest.aFileThatDoesNotParseGivesNothingOfItself",
     "group": "batches"
@@ -4085,8 +4085,8 @@
   {
     "id": "json-text-size-on-the-way",
     "file": "src/main/java/com/trustedrouter/internal/batches/JsonText.java",
-    "before": "            if (out.length() > limit) { throw new Refused(true); }\n",
-    "after": "",
+    "before": "            requireFit();\n        }\n        requireFit();\n",
+    "after": "        }\n        requireFit();\n",
     "test": "com.trustedrouter.internal.batches.StrictJsonTest.whatIsTooLongIsNotWrittenToItsEnd",
     "group": "batches"
   },
@@ -5395,7 +5395,7 @@
   {
     "id": "strict-json-depth-said",
     "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
-    "before": "if (open.size() >= MAX_DEPTH) { throw new TooMuch(\"has more than \" + MAX_DEPTH + \" nested levels\"); }",
+    "before": "if (open.size() >= MAX_DEPTH) { throw new TooMuch(\"has more than \" + MAX_DEPTH + \" nested levels\", false); }",
     "after": "if (open.size() >= MAX_DEPTH) { throw new NotJson(); }",
     "test": "com.trustedrouter.internal.batches.StrictJsonTest.aTextOverALimitIsToldFromOneThatIsNoJson",
     "group": "batches"
@@ -5403,7 +5403,7 @@
   {
     "id": "strict-json-values-said",
     "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
-    "before": "if (++values > maxValues) { throw new TooMuch(\"has more than \" + maxValues + \" values\"); }",
+    "before": "if (++values > maxValues) { throw new TooMuch(\"has more than \" + maxValues + \" values\", false); }",
     "after": "if (++values > maxValues) { throw new NotJson(); }",
     "test": "com.trustedrouter.internal.batches.StrictJsonTest.aTextOverALimitIsToldFromOneThatIsNoJson",
     "group": "batches"
@@ -5412,7 +5412,7 @@
     "id": "strict-json-end-said",
     "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
     "before": "if (at >= raw.length) { throw new NotJson(); }\n        if (++values",
-    "after": "if (at >= raw.length) { throw new TooMuch(\"\"); }\n        if (++values",
+    "after": "if (at >= raw.length) { throw new TooMuch(\"\", false); }\n        if (++values",
     "test": "com.trustedrouter.internal.batches.StrictJsonTest.aTextOverALimitIsToldFromOneThatIsNoJson",
     "group": "batches"
   },
@@ -5654,6 +5654,318 @@
     "before": "if (!cancelsTheCall()) { return isCancelled(); }",
     "after": "cancelsTheCall();",
     "test": "com.trustedrouter.AsyncCancelTest.aCancelThatComesAfterTheEndOfTheCallChangesNothing",
+    "group": "batches"
+  },
+  {
+    "id": "job-file-sixteenth-of-the-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
+    "before": "StrictJson.MAX_MEMORY / 4);",
+    "after": "StrictJson.MAX_MEMORY / 2);",
+    "test": "com.trustedrouter.internal.batches.SmallHeapTest.theLargestReadsFitWithTheUsualCollector",
+    "group": "batches"
+  },
+  {
+    "id": "job-file-opened-length",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
+    "before": "OPENED = new Limits(MAX_BYTES, ",
+    "after": "OPENED = new Limits(MAX_BYTES + 1, ",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.onlyTheFirstReadingOfAFileIsHeldToALength",
+    "group": "batches"
+  },
+  {
+    "id": "job-file-room-in-length",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
+    "before": "new Limits(bytes - ROOM, memory - ROOM)",
+    "after": "new Limits(bytes, memory - ROOM)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theLengthOfANewJobFileLeavesRoomForTheOutcome",
+    "group": "batches"
+  },
+  {
+    "id": "job-file-room-in-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
+    "before": "new Limits(bytes - ROOM, memory - ROOM)",
+    "after": "new Limits(bytes - ROOM, memory)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theValuesOfANewJobFileLeaveRoomForTheOutcome",
+    "group": "batches"
+  },
+  {
+    "id": "job-file-room-for-a-refusal",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
+    "before": "ROOM = 8 * 1024;",
+    "after": "ROOM = 4 * 1024;",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theRoomIsMoreThanAnyOutcomeTakes",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-new-length",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "job.checkedBytes(limits.forNew())",
+    "after": "job.checkedBytes(limits)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theLengthOfANewJobFileLeavesRoomForTheOutcome",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-new-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "job.checkedBytes(limits.forNew())",
+    "after": "job.checkedBytes(JobFile.Limits.NONE)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theValuesOfANewJobFileLeaveRoomForTheOutcome",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-opened",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "return read(place, null, limits);",
+    "after": "return read(place, null, JobFile.Limits.NONE);",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aFileThatTakesTooMuchHereIsNotCalledBroken",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-read-later",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "return read(place, batchId, JobFile.Limits.NONE);",
+    "after": "return read(place, batchId, limits);",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aFileAtItsLimitTakesItsReceiptAndIsNotReplacedAfterThat",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-read-later-length",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "disk.read(place.file(), limits.bytes())",
+    "after": "disk.read(place.file(), JobFile.MAX_BYTES)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.onlyTheFirstReadingOfAFileIsHeldToALength",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-changed-later",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "after.checkedBytes(JobFile.Limits.NONE)",
+    "after": "after.checkedBytes(limits)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aFileAtItsLimitTakesItsReceiptAndIsNotReplacedAfterThat",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-refused-later",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "after.checkedBytes(JobFile.Limits.NONE)",
+    "after": "after.checkedBytes(after.refusal == null ? JobFile.Limits.NONE : limits)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aRefusedFileAtItsLimitTakesEveryLaterOutcome",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-longer-later",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "after.checkedBytes(JobFile.Limits.NONE)",
+    "after": "after.checkedBytes(new JobFile.Limits(limits.bytes(), Long.MAX_VALUE))",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aFileThatGetsLongerInTheLibrarysOwnSpellingIsSavedAllTheSame",
+    "group": "batches"
+  },
+  {
+    "id": "job-file-too-large",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
+    "before": "throw refusal(what + \" \" + over.limit, ApiAnswers.TOO_LARGE);",
+    "after": "return null;",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aFileThatTakesTooMuchHereIsNotCalledBroken",
+    "group": "batches"
+  },
+  {
+    "id": "job-file-new-too-large",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
+    "before": "            if (broken.getReason().equals(ApiAnswers.TOO_LARGE)) { throw broken; } // nothing in it is broken\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theValuesOfANewJobFileLeaveRoomForTheOutcome",
+    "group": "batches"
+  },
+  {
+    "id": "job-file-document-too-large",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
+    "before": "            json(evidence.document, limits, \"key_evidence.document\"); // to the next check it would be no document at all\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aFileThatTakesTooMuchHereIsNotCalledBroken",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-more-memory-helps",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "tooLarge ? error.getMessage() + moreMemory : error.getMessage()",
+    "after": "error.getMessage()",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aFileThatTakesTooMuchHereIsNotCalledBroken",
+    "group": "batches"
+  },
+  {
+    "id": "job-files-not-made",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFiles.java",
+    "before": "throw at(place, refused, NOT_MADE);",
+    "after": "throw at(place, refused, MORE_MEMORY);",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theValuesOfANewJobFileLeaveRoomForTheOutcome",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-replaced-job-too-large",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "return notOpened.getReason().equals(ApiAnswers.TOO_LARGE);",
+    "after": "return false;",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theFileOfAReplacedJobThatTakesTooMuchHereIsInItsPlace",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-replaced-job-broken",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "return notOpened.getReason().equals(ApiAnswers.TOO_LARGE);",
+    "after": "return true;",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theFileOfAReplacedJobThatTakesTooMuchHereIsInItsPlace",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-replaced-job-limits",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "folder.files.read(JobPlace.of(from.resolve(replaces.jobFile())))",
+    "after": "folder.files.read(JobPlace.of(from.resolve(replaces.jobFile())), replaces.view().batchId)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.theFileOfAReplacedJobThatTakesTooMuchHereIsInItsPlace",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-replaced-job-id",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "replaces.view().batchId.equals(old.view.batchId) && ",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.theReplacedBatchsJobFileIsLookedForBesideTheJobFileAndFromHere",
+    "group": "batches"
+  },
+  {
+    "id": "create-body-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/CreateBody.java",
+    "before": "StrictJson.within(raw, memory)",
+    "after": "StrictJson.within(raw, Long.MAX_VALUE)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aStoredBodyThatTakesTooMuchHereIsKeptAndNotSent",
+    "group": "batches"
+  },
+  {
+    "id": "create-body-too-large",
+    "file": "src/main/java/com/trustedrouter/internal/batches/CreateBody.java",
+    "before": "throw new SealedFormatException(ApiAnswers.TOO_LARGE, \"the stored body \" + over.limit, null);",
+    "after": "document = null;",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aStoredBodyThatTakesTooMuchHereIsKeptAndNotSent",
+    "group": "batches"
+  },
+  {
+    "id": "job-folder-body-too-large",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFolder.java",
+    "before": "if (broken.getReason().equals(ApiAnswers.TOO_LARGE))",
+    "after": "if (false)",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aStoredBodyThatTakesTooMuchHereIsKeptAndNotSent",
+    "group": "batches"
+  },
+  {
+    "id": "job-folder-unchecked-body",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFolder.java",
+    "before": "            return;\n        } catch (NoSuchFileException gone) {",
+    "after": "            throw anotherFile;\n        } catch (NoSuchFileException gone) {",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aBodyThatTheCleanupCannotCheckStaysAndTheJobIsAccepted",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-del-is-an-escape",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": " || next == 0x7f",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.theMemoryThatTheValuesTakeIsBounded",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-within-is-told",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "            if (over.isMemory) { throw over; }\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.aTextThatNeedsMoreMemoryIsToldFromOneThatNobodyReads",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-within-the-rest",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "            if (over.isMemory) { throw over; }\n            return null;\n",
+    "after": "            throw over;\n",
+    "test": "com.trustedrouter.internal.batches.JobSizeTest.aFileThatNoProcessReadsIsBroken",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-within-values",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "return parse(raw, MAX_VALUES, maxMemory);",
+    "after": "return parse(raw, Integer.MAX_VALUE, maxMemory);",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.aTextThatNeedsMoreMemoryIsToldFromOneThatNobodyReads",
+    "group": "batches"
+  },
+  {
+    "id": "strict-json-within-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/StrictJson.java",
+    "before": "return parse(raw, MAX_VALUES, maxMemory);",
+    "after": "return parse(raw, MAX_VALUES, MAX_MEMORY);",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.aTextThatNeedsMoreMemoryIsToldFromOneThatNobodyReads",
+    "group": "batches"
+  },
+  {
+    "id": "json-text-number-size",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JsonText.java",
+    "before": "            if (spelling.length() > limit) { throw new Refused(true); } // before the check of its form copies it\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.whatIsTooLongIsNotWrittenToItsEnd",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-counts-in-ascii",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "JsonText.ascii(counts, MAX_COUNTS_BYTES);",
+    "after": "JsonText.utf8(counts, MAX_COUNTS_BYTES);",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.theCountsAreGivenUpTo4KiB",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-ended-between-proofs",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "            for (JsonElement result : results) {\n                SingleSender.requireRunning(); // there can be many, and none that is genuine\n",
+    "after": "            SingleSender.requireRunning();\n            for (JsonElement result : results) {\n",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.anInterruptEndsTheSearchForAProofBetweenOneAnswerAndTheNext",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-old-status-is-gone",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "    private Waited readAndPause(JobPlace place, JobFile job, CallTime time, History history, long pause) throws IOException {\n        SealedBatchStatus status = refresh(place, job, time, history);\n",
+    "after": "    private SealedBatchStatus said;\n\n    private Waited readAndPause(JobPlace place, JobFile job, CallTime time, History history, long pause) throws IOException {\n        SealedBatchStatus status = refresh(place, job, time, history);\n        said = status;\n",
+    "test": "com.trustedrouter.internal.batches.SmallHeapTest.theLargestReadsFitWithTheUsualCollector",
+    "group": "batches"
+  },
+  {
+    "id": "job-creator-requests-let-go",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
+    "before": "        final List<byte[]> texts = new ArrayList<>();\n",
+    "after": "        final List<byte[]> texts = new ArrayList<>();\n        static Object last;\n        { last = texts; }\n",
+    "test": "com.trustedrouter.internal.batches.CreateTest.theRequestsAreNotHeldAnyMoreWhenTheyAreSent",
+    "group": "batches"
+  },
+  {
+    "id": "json-text-in-pieces",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JsonText.java",
+    "before": "            if (ascii && out.length() >= PIECE) { put(); }\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.anAsciiTextIsWrittenOnceIntoBytesOfItsLength",
+    "group": "batches"
+  },
+  {
+    "id": "json-text-after-a-piece",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JsonText.java",
+    "before": "        out.setLength(0);\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.anAsciiTextIsWrittenOnceIntoBytesOfItsLength",
+    "group": "batches"
+  },
+  {
+    "id": "json-text-size-in-ascii",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JsonText.java",
+    "before": "if (length + out.length() > limit)",
+    "after": "if (out.length() > limit)",
+    "test": "com.trustedrouter.internal.batches.StrictJsonTest.whatIsTooLongIsNotWrittenToItsEnd",
     "group": "batches"
   }
 ]

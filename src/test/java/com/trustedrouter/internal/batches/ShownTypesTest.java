@@ -43,6 +43,7 @@ class ShownTypesTest {
             entry("internal.batches.Disk$Info", "what the system says of a file: its kind, size, number and time"),
             entry("internal.batches.EpochDocument$Choice", "the name of a suite, and parts that show nothing"),
             entry("internal.batches.JobCreator$Decided", "parts that show nothing"),
+            entry("internal.batches.JobFile$Limits", "two numbers"),
             entry("internal.batches.JobFile$Replaces", "the path that the caller gave, and a part that shows nothing"),
             entry("internal.batches.JobFiles$Changed", "parts that show nothing"),
             entry("internal.batches.JobPlace", "paths that the caller gave"),

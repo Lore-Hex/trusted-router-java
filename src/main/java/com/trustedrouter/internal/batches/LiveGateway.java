@@ -12,7 +12,7 @@ final class LiveGateway implements Gateway {
     /**
      * An eighth of the memory that this process may use. A read is there more than once until it has been checked: as it
      * comes and as one array, then as that array and as its values, then as its values and as the bytes of its answers.
-     * With the quarter that the values may take ({@link StrictJson#MAX_MEMORY}), a call holds less than three quarters.
+     * With the quarter that the values may take ({@link StrictJson#MAX_MEMORY}), that leaves room for the rest of the work.
      */
     private static final int READ_LIMIT = (int) Math.min(Runtime.getRuntime().maxMemory() / 8, Integer.MAX_VALUE - 64);
 

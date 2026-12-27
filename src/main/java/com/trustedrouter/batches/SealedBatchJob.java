@@ -20,6 +20,10 @@ import java.time.Duration;
  * -Xmx}) raises the size, up to 2 GiB with 16 GiB of memory, and what the values may take, but neither their number nor
  * their levels. Where you expect large answers, make smaller batches.
  *
+ * <p>A job file that is opened may be 64 MiB long, and by the same estimate its values, nearly all of them your names for
+ * the requests, may take a sixteenth of that memory. {@link SealedJobFileException} with the reason {@code too_large} says
+ * that they would take more. That is nothing against the file: keep it, and open it in a process with more memory.
+ *
  * <p>The limits leave room for the library's own work on one read. What your program holds at that time, such as many
  * results at once or the answers to other reads, comes on top.
  */
@@ -99,9 +103,10 @@ public final class SealedBatchJob {
     /**
      * Reads the job until it has ended, and gives that status. ({@code Object} has the name {@code wait}.)
      * A job that ended as {@code expired} or {@code failed} is given like one that {@code completed}: what
-     * became of each request is in its answer. Between reads the call pauses, a little longer each time and up
-     * to 60 seconds, or for longer when the server asks for that. A pause that would end after the time is not
-     * made: the call ends then. For a job made with {@code replaces}, the batch that it replaces is read as well.
+     * became of each request is in its answer. The pause between two reads starts at two seconds and grows to 60
+     * seconds. A hint of the server can lengthen one pause, up to that same maximum. If a pause would end after
+     * the time, the call ends immediately. For a job made with {@code replaces}, the batch that it replaces is
+     * read as well.
      *
      * <p>A Pool order runs for at most its {@code finish_within} and 25 hours, counted from the create. The
      * summary normally comes right after the order's end, and later if the gateway was interrupted. When

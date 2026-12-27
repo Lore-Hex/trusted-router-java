@@ -9,6 +9,8 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -123,6 +125,9 @@ class StrictJsonTest {
         // A text with an escape, or with a character outside ASCII, is there several times over while it is made.
         takes(100 + 8 * 5, "\"a\\nbc\\t\"");
         takes(100 + 8 * 3, "\"a\u00e9\"");
+        // The library writes U+007F as an escape, so it counts as much where it is given as it is.
+        takes(100 + 8 * 3, "\"a\u007fb\"");
+        takes(100 + 8 * 3, "\"a\\u007fb\"");
         // Where nothing else is said, this is the limit: here one text would take more while it is made, and much less in the end.
         assertThat(StrictJson.MAX_MEMORY).isEqualTo(Runtime.getRuntime().maxMemory() / 4);
         byte[] text = new byte[Math.toIntExact(StrictJson.MAX_MEMORY / 8) + 4];
@@ -158,6 +163,18 @@ class StrictJsonTest {
             noJson(text.getBytes(StandardCharsets.UTF_8));
         }
         noJson(new byte[] {'"', (byte) 0xff, '"'});
+    }
+
+    /** A process with more memory reads the first of these, and no process any other. */
+    @Test
+    void aTextThatNeedsMoreMemoryIsToldFromOneThatNobodyReads() throws Exception {
+        byte[] three = Bytes.ascii("[0,0,0]");
+        assertThat(StrictJson.within(three, 503).value).hasToString("[0,0,0]");
+        assertThatThrownBy(() -> StrictJson.within(three, 502)).isInstanceOf(StrictJson.TooMuch.class)
+                .hasMessage("has values that would take more than 502 bytes of memory");
+        for (String text : List.of("[".repeat(StrictJson.MAX_DEPTH + 1), "[" + "0,".repeat(StrictJson.MAX_VALUES) + "0]", "[0")) {
+            assertThat(StrictJson.within(Bytes.ascii(text), Long.MAX_VALUE)).isNull();
+        }
     }
 
     /** So 1000 levels is the same for a text that is read and for a value that is written, whatever the innermost holds. */
@@ -263,6 +280,24 @@ class StrictJsonTest {
                 .isEqualTo("\"\\ud800x\\udc00\"");
     }
 
+    /** A job file is written like this when its batch may exist, and a small process has no room for a second copy then. */
+    @Test
+    void anAsciiTextIsWrittenOnceIntoBytesOfItsLength() throws Exception {
+        JsonObject value = new JsonObject();
+        value.addProperty("long", "x".repeat(3 << 20));
+        value.addProperty("escaped", "\n\u00e9".repeat(100_000) + "x");
+        JsonArray list = new JsonArray();
+        for (int at = 0; at < 2000; at++) { list.add("id-" + at); }
+        value.add("list", list);
+        ThreadMXBean thread = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        long before = thread.getCurrentThreadAllocatedBytes();
+        byte[] text = JsonText.ascii(value);
+        long taken = thread.getCurrentThreadAllocatedBytes() - before;
+        // Gson has no such form, but this text has no other character that the two write differently.
+        assertThat(new String(text, StandardCharsets.US_ASCII)).isEqualTo(value.toString().replace("\u00e9", "\\u00e9"));
+        assertThat(taken).isBetween((long) text.length, text.length * 5L / 4);
+    }
+
     @Test
     void whatJsonCannotSayIsNotWritten() {
         JsonObject self = new JsonObject();
@@ -298,8 +333,12 @@ class StrictJsonTest {
         assertThat(JsonText.utf8(new JsonPrimitive("a".repeat(1098)), 1100)).hasSize(1100);
         assertThat(JsonText.ascii(many, 1101)).hasSize(1101);
         assertThatThrownBy(() -> JsonText.ascii(many, 1100)).hasMessage("too long");
-        // The length of a text is looked at before the text itself.
+        // The length of a text is looked at before the text itself, and that of a number before its form.
         assertThatThrownBy(() -> JsonText.utf8(new JsonPrimitive("a".repeat(1101) + "\ud800"), 1100)).hasMessage("too long");
+        for (String digits : List.of("1".repeat(1101), "1".repeat(1100) + "x")) {
+            assertThatThrownBy(() -> JsonText.ascii(new JsonPrimitive(new SpelledNumber(digits)), 1100)).hasMessage("too long");
+        }
+        assertThat(JsonText.ascii(new JsonPrimitive(new SpelledNumber("1".repeat(1100))), 1100)).hasSize(1100);
         // Nothing is looked at that comes after the last byte that fits.
         AtomicInteger asked = new AtomicInteger();
         many.add(new JsonPrimitive(new Number() {

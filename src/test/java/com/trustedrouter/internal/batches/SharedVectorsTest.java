@@ -386,7 +386,7 @@ class SharedVectorsTest {
         assertThat(Bytes.hex(Bytes.sha256(info))).isEqualTo(entry.text("header_hash_hex"));
         assertThat(Canonical.batchId(info, b64(entry.text("enc_b64")), parsed.pool != null))
                 .isEqualTo(entry.text("batch_id"));
-        CreateBody body = CreateBody.parse(raw);
+        CreateBody body = Vectors.bodyOf(raw);
         List<Case> requests = Vectors.cases(entry.list("requests"));
         assertThat(body.requests).hasSameSizeAs(requests);
         each(entry, "requests", request -> {
@@ -494,10 +494,10 @@ class SharedVectorsTest {
         String expected = entry.object("expect").get("refused").getAsString();
         byte[] raw = utf8(entry.text("body_json"));
         if (!expected.equals("result_key_unusable")) {
-            refused(expected, () -> CreateBody.parse(raw));
+            refused(expected, () -> Vectors.bodyOf(raw));
             return;
         }
-        SealBlock seal = CreateBody.parse(raw).seal;
+        SealBlock seal = Vectors.bodyOf(raw).seal;
         if (seal.resultSuite == Suite.XWING) {
             refusedAsXwing(() -> Opener.requireUsable(seal.resultSuite, seal.resultPublic));
         } else {
@@ -919,19 +919,19 @@ class SharedVectorsTest {
         JsonObject expect = entry.object("expect");
         if (text.contains("\"result_key\":{\"suite\":\"xwing") && text.contains("\"private_seed\"")) {
             // The seed's key pair needs ML-KEM-768, so even a wrong one is not noticed here.
-            refusedAsXwing(() -> JobFile.decode(utf8(text)));
+            refusedAsXwing(() -> Vectors.jobOf(utf8(text)));
             return;
         }
         if (!expect.get("accepted").getAsBoolean()) {
             String reason = JOB_FILE_REASONS.get(expect.get("rule").getAsString());
             assertThat(reason).isNotNull();
-            refused(reason, () -> JobFile.decode(utf8(text)));
+            refused(reason, () -> Vectors.jobOf(utf8(text)));
             return;
         }
-        JobFile job = JobFile.decode(utf8(text));
+        JobFile job = Vectors.jobOf(utf8(text));
         assertThat(string(job.encode())).isEqualTo(
                 expect.get("written_as_read").getAsBoolean() ? text : expect.get("writer_json").getAsString());
-        assertThat(job.checkedBytes()).isEqualTo(job.encode());
+        assertThat(job.checkedBytes(JobFile.Limits.OPENED)).isEqualTo(job.encode());
         if (!entry.value().has("answer")) { return; }
         if (job.resultKey.suite != Suite.X25519) {
             inPart();

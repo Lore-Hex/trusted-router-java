@@ -121,9 +121,9 @@ final class SealingDocument {
         world.gateway.createAnswers.add(always(reply(400, error("bad_request", "seal"))));
         refused("sealed_batches_not_taken", world::create);
         assertThat(world.gateway.asked).as(entry.id()).containsExactly(StandInGateway.KEY, StandInGateway.CREATE);
-        BatchView made = JobFile.decode(Files.readAllBytes(world.file())).view;
+        BatchView made = Vectors.jobOf(Files.readAllBytes(world.file())).view;
         assertThat(made.epoch).as(entry.id()).isEqualTo(expect.get("epoch_id").getAsString());
-        assertThat(CreateBody.parse(world.sent(0)).seal.epoch).as(entry.id()).isEqualTo(made.parsed.epoch);
+        assertThat(Vectors.bodyOf(world.sent(0)).seal.epoch).as(entry.id()).isEqualTo(made.parsed.epoch);
     }
 
     private static void checked(Case entry, Sigstore.Root root) throws Exception {

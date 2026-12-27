@@ -374,6 +374,13 @@ class SingleSenderTest {
         assertThat(sender(options()).send(read(10)).retryAfter()).isEqualTo(expected);
     }
 
+    /** A server can lengthen a pause, and by no more than that. */
+    @Test
+    void aHintIsCutToAMinute() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("{}").setHeader("Retry-After", "90"));
+        assertThat(sender(options()).send(read(10)).retryAfter()).isEqualTo(60.0);
+    }
+
     // --- ending a call --------------------------------------------------------------------------------------------------------
 
     private static void cancelled(Throwable thrown) {

@@ -39,6 +39,8 @@ final class World {
         final List<Long> pauses = new ArrayList<>();
         Disk disk = Disk.SYSTEM;
         SecureRandom random = RANDOM;
+        JobFile.Limits limits = JobFile.Limits.OPENED;
+        long memory = StrictJson.MAX_MEMORY;
 
         @Override
         long now() { return unix; }
@@ -58,6 +60,12 @@ final class World {
 
         @Override
         Disk disk() { return disk; }
+
+        @Override
+        JobFile.Limits jobFileLimits() { return limits; }
+
+        @Override
+        long memory() { return memory; }
     }
 
     /** One job, with what its gateway holds of it. */
@@ -172,7 +180,7 @@ final class World {
                 new SealingEvidence(document, epoch.token(document), list, Vectors.utf8("{}")),
                 JobPlace.bodyName(file(name)), replaces, null);
         Files.write(body(name), body);
-        Files.write(file(name), job.checkedBytes());
+        Files.write(file(name), job.checkedBytes(JobFile.Limits.OPENED));
         StandInGateway.Job held = gateway.open(body);
         return new Given(batches().open(file(name), external), held);
     }
@@ -180,7 +188,7 @@ final class World {
     /** The same, accepted: with its receipt, or as a signed summary alone shows it. */
     Given accepted(Given given, boolean withReceipt) throws IOException {
         JobPlace place = JobPlace.of(given.job.getJobFile());
-        JobFolder files = new JobFolder(Disk.SYSTEM);
+        JobFolder files = new JobFolder(Machine.REAL);
         JsonElement receipt = StandInGateway.seal(given.batch).get("receipt");
         files.accept(place, files.files.read(place), withReceipt ? receipt.getAsString() : null);
         return given;

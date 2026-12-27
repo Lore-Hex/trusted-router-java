@@ -575,6 +575,11 @@ Encrypted batches have these limits in this client:
   the answers to other reads, comes on top.
 - **50,000 requests and 10 MiB** in one batch at most. The 10 MiB are the sealed body's, which is about
   7.5 MiB of requests.
+- **A job file** may be 64 MiB long, and its content may take a sixteenth of the heap. Nearly all of that
+  is your custom ids: 50,000 of 36 letters each need about 110 MiB of heap, and a job file that does not
+  keep them (`keepCustomIds(false)`) stays far below. A new batch whose job file would take more is not
+  written and not sent (`too_large`). For a job file that you open, that reason says nothing against the
+  file: keep it, and open it in a process with more heap (`-Xmx`).
 - **1,000 nested levels of JSON** are written and read: `create` refuses a request that goes deeper
   before it sends anything, and an answer that does, or that is no JSON at all, is in `getPlaintext()`
   alone (`getCustomId()`, `getResponse()` and `getError()` are null). So is an answer that would take

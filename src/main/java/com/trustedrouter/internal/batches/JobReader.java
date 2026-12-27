@@ -231,7 +231,10 @@ final class JobReader {
                 own.receiptVerified, replaced, own.retryAfter);
     }
 
-    /** The job's own read. The job file says what it proved also when this ends with an error. */
+    /**
+     * The job's own read. If the summary fails its check, any other proof of the acceptance is saved, where that can be
+     * done, before the error goes on.
+     */
     private void readOwn(JobPlace place, Standing own, CallTime time) throws IOException {
         Answer answer = readAnswering(own.job, time);
         JsonElement document = answer.document;
@@ -315,9 +318,12 @@ final class JobReader {
 
     private boolean isJobFile(Path from, JobFile.Replaces replaces) {
         try {
-            // An absolute path stays what it is.
-            JobFile old = folder.files.read(JobPlace.of(from.resolve(replaces.jobFile())), replaces.view().batchId);
-            return replaces.view().isSameEpoch(old.view);
+            // An absolute path stays what it is. This process may never have opened the file, so it has its limits.
+            JobFile old = folder.files.read(JobPlace.of(from.resolve(replaces.jobFile())));
+            return replaces.view().batchId.equals(old.view.batchId) && replaces.view().isSameEpoch(old.view);
+        } catch (SealedJobFileException notOpened) {
+            // A file that takes more memory than it may here is in its place, and nobody has to put another one there.
+            return notOpened.getReason().equals(ApiAnswers.TOO_LARGE);
         } catch (IOException | InvalidPathException notThatFile) {
             return false;
         }

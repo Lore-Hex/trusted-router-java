@@ -64,7 +64,8 @@ public final class ReplacedBatch implements Serializable {
      * Whether its job file is still there. To open that batch's answers takes the file, and its result key as well if
      * that was kept elsewhere.
      *
-     * @return true when the file was found and holds that batch
+     * @return true when the file was found and holds that batch, and also when a file is there that takes more memory
+     *     than this process may use for it, so that it was not looked at
      */
     public boolean isJobFileFound() { return jobFileFound; }
 

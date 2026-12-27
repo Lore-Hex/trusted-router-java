@@ -559,10 +559,10 @@ class CreateFilesTest {
     private void bothFilesAreThere(byte[] sent) {
         assertThat(Files.isRegularFile(world.file(), LinkOption.NOFOLLOW_LINKS)).isTrue();
         try {
-            JobFile job = JobFile.decode(Files.readAllBytes(world.file()));
+            JobFile job = Vectors.jobOf(Files.readAllBytes(world.file()));
             assertThat(job.state).isEqualTo(SealedBatchState.SEALED);
             assertThat(Files.readAllBytes(world.body())).isEqualTo(sent);
-            assertThat(new JobFolder(SYSTEM).body(world.body(), job)).isNotNull();
+            assertThat(new JobFolder(Machine.REAL).body(world.body(), job)).isNotNull();
         } catch (IOException missing) {
             throw new UncheckedIOException(missing);
         }

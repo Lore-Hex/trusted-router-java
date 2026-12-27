@@ -128,7 +128,7 @@ final class StandInGateway implements Gateway {
     /** Opens a sealed create. The same bytes twice are one batch. */
     Job open(byte[] body) {
         try {
-            CreateBody create = CreateBody.parse(body);
+            CreateBody create = Vectors.bodyOf(body);
             SealBlock seal = create.seal;
             Holder holder = epochs.stream().filter(one -> one.sealingKeyId().equals(seal.epoch)).findFirst().orElseThrow();
             String owner = Header.ownerOf(apiKey);

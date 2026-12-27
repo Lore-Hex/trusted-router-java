@@ -30,7 +30,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** The job file at its place: where that is, and how the file is changed. */
 class JobFilesTest {
-    private static final JobFiles FILES = new JobFiles(Disk.SYSTEM);
+    private static final JobFiles FILES = new JobFiles(Disk.SYSTEM, JobFile.Limits.OPENED);
     @TempDir
     Path given;
     private Path folder;
@@ -126,7 +126,7 @@ class JobFilesTest {
     @Test
     void aJobFileIsChangedWholeAndOnlyWhileItHoldsItsOwnJob() throws Exception {
         JobPlace place = JobPlace.of(file);
-        FILES.writeNew(place, job.checkedBytes());
+        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
         same(FILES.read(place, job.view.batchId), job);
         String receipt = JobFileTest.accepted().receipt;
         JobFiles.Changed changed = FILES.update(place, job.view.batchId, current -> current.accepted(receipt));
@@ -152,7 +152,7 @@ class JobFilesTest {
     @Test
     void aJobFileIsSyncedBeforeItTakesTheOldOnesPlaceAndItsFolderAfterwards() throws Exception {
         JobPlace place = JobPlace.of(file);
-        FILES.writeNew(place, job.checkedBytes());
+        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
         List<String> steps = new ArrayList<>();
         JobFiles files = new JobFiles(new Disk() {
             @Override
@@ -172,7 +172,7 @@ class JobFilesTest {
                 steps.add("the folder of " + changed.getFileName() + " is synced");
                 return super.syncFolder(changed);
             }
-        });
+        }, JobFile.Limits.OPENED);
         files.update(place, job.view.batchId, current -> current.accepted(null));
         assertThat(steps).containsExactly("the file is synced", "it takes its place",
                 "the folder of orders.sealed.json is synced");
@@ -193,7 +193,7 @@ class JobFilesTest {
                 if (left.getAndDecrement() > 0) { save.run(); }
                 super.sync(channel);
             }
-        });
+        }, JobFile.Limits.OPENED);
     }
 
     private interface IoStep {
@@ -210,7 +210,7 @@ class JobFilesTest {
         JobPlace place = JobPlace.of(file);
         JobFiles.Change accept = current -> current.isAccepted() ? null : current.accepted(null);
         // It saves that the job is accepted: then nothing is left to change.
-        FILES.writeNew(place, job.checkedBytes());
+        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
         JobFile theirs = withoutIds(job).accepted(null);
         JobFiles.Changed changed = meanwhile(1, () -> Files.write(file, theirs.encode())).update(place, job.view.batchId, accept);
         same(changed.before(), theirs);
@@ -237,7 +237,7 @@ class JobFilesTest {
                 job.sealNotAfter, job.openNotAfter, job.evidence, job.body, null, job.customIds);
         assertThat(other.view.batchId).isNotEqualTo(job.view.batchId);
         assertThat(other.encode()).hasSameSizeAs(job.encode());
-        FILES.writeNew(place, job.checkedBytes());
+        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
         Path own = folder.resolve("own");
         Path others = Files.write(folder.resolve("others"), other.encode());
         JobFiles files = new JobFiles(new Disk() {
@@ -263,7 +263,7 @@ class JobFilesTest {
                 Files.move(others, file);
                 return data;
             }
-        });
+        }, JobFile.Limits.OPENED);
         refusedAt(file, "job_file_invalid", "stays in place",
                 () -> files.update(place, job.view.batchId, current -> current.accepted(null)));
         assertThat(file).hasBinaryContent(other.encode());
@@ -273,7 +273,7 @@ class JobFilesTest {
     @Test
     void aJobFileThatKeepsChangingIsLeftToTheOtherProgram() throws Exception {
         JobPlace place = JobPlace.of(file);
-        FILES.writeNew(place, job.checkedBytes());
+        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
         AtomicInteger saved = new AtomicInteger();
         JobFiles files = meanwhile(100, () -> Files.write(file,
                 (saved.incrementAndGet() % 2 == 0 ? job : withoutIds(job)).encode()));
@@ -303,7 +303,7 @@ class JobFilesTest {
     @Test
     void theChangeOfAnotherThreadWaitsUntilTheFirstHasItsName() throws Exception {
         JobPlace place = JobPlace.of(file);
-        FILES.writeNew(place, job.checkedBytes());
+        FILES.writeNew(place, job.checkedBytes(JobFile.Limits.OPENED));
         Thread accepting = new Thread(() -> change(place, current -> current.accepted(null)));
         JobFiles first = new JobFiles(new Disk() {
             @Override
@@ -312,7 +312,7 @@ class JobFilesTest {
                 while (accepting.isAlive() && accepting.getState() != Thread.State.BLOCKED) { Thread.onSpinWait(); }
                 super.move(from, to);
             }
-        });
+        }, JobFile.Limits.OPENED);
         first.update(place, job.view.batchId, current -> current.isAccepted() ? null : withoutIds(current));
         accepting.join();
         same(FILES.read(place), withoutIds(job).accepted(null));

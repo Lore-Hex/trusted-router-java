@@ -133,6 +133,16 @@ final class Vectors {
         return sets;
     }
 
+    /** A job file, read within the limits of one that is opened. */
+    static JobFile jobOf(byte[] raw) throws IOException {
+        return JobFile.decode(raw, JobFile.Limits.OPENED);
+    }
+
+    /** The stored body of a create. */
+    static CreateBody bodyOf(byte[] raw) throws SealedFormatException {
+        return CreateBody.parse(raw, StrictJson.MAX_MEMORY);
+    }
+
     static byte[] b64(String text) {
         return Base64.getDecoder().decode(text);
     }
@@ -231,7 +241,7 @@ final class Vectors {
      * i is the i-th message of one HPKE context.
      */
     static List<byte[]> openCreate(byte[] body, String owner, byte[] recipientPrivate) throws Exception {
-        CreateBody create = CreateBody.parse(body);
+        CreateBody create = bodyOf(body);
         SealBlock seal = create.seal;
         byte[] header = new Header(seal.suite, seal.epoch, create.endpoint, create.model, seal.count, owner,
                 seal.sealId, seal.resultSuite, seal.resultPublic, create.pool).encode();

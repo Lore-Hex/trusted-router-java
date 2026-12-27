@@ -11,6 +11,11 @@ import java.util.Arrays;
  */
 final class JobFiles {
     private static final int MAX_WRITES = 10;
+    private static final String MORE_MEMORY = ", the limit for a job file in this process. That says nothing against the "
+            + "file: keep it, and use it in a process with more memory (-Xmx)";
+    private static final String NOT_MADE = ", the limit for a new job file in this process. It was not written, and the "
+            + "batch was not sent. The process needs more memory (-Xmx), the batch fewer requests or shorter custom ids, or "
+            + "its job file none of them (keepCustomIds(false))";
     private static final Object[] TURNS = new Object[64];
 
     static {
@@ -26,9 +31,18 @@ final class JobFiles {
     record Changed(JobFile before, JobFile after) {}
 
     private final Disk disk;
+    private final JobFile.Limits limits;
 
-    JobFiles(Disk disk) {
+    JobFiles(Disk disk, JobFile.Limits limits) {
         this.disk = disk;
+        this.limits = limits;
+    }
+
+    /** The same error for the file at a place, with what helps against the limit of the memory. */
+    private static SealedJobFileException at(JobPlace place, SealedJobFileException error, String moreMemory) {
+        boolean tooLarge = error.getReason().equals(ApiAnswers.TOO_LARGE);
+        return new SealedJobFileException(tooLarge ? error.getMessage() + moreMemory : error.getMessage(), error.getReason(),
+                place.given());
     }
 
     static SealedJobFileException missing(String given) {
@@ -55,6 +69,15 @@ final class JobFiles {
                 + "first.", "job_file_empty", place.given());
     }
 
+    /** The bytes of a new batch's job file, which has to leave room in the limits for what becomes of the batch. */
+    byte[] ofNew(JobPlace place, JobFile job) throws IOException {
+        try {
+            return job.checkedBytes(limits.forNew());
+        } catch (SealedJobFileException refused) {
+            throw at(place, refused, NOT_MADE);
+        }
+    }
+
     /** Writes a job file that must not exist yet. Its folder is not synced yet. */
     void writeNew(JobPlace place, byte[] data) throws IOException {
         NewFile created = new NewFile(disk, place.file(), place.given());
@@ -66,15 +89,22 @@ final class JobFiles {
         }
     }
 
-    /** The job file at its place. */
+    /** The job file at its place, for a call that has sent nothing yet. */
     JobFile read(JobPlace place) throws IOException {
-        return read(place, null);
+        return read(place, null, limits);
     }
 
-    /** The job file at its place, which must still hold this batch. */
+    /**
+     * The job file at its place, which must still hold this batch. This process has opened or made it before, and the
+     * batch may exist by now, so nothing is too large any more.
+     */
     JobFile read(JobPlace place, String batchId) throws IOException {
+        return read(place, batchId, JobFile.Limits.NONE);
+    }
+
+    private JobFile read(JobPlace place, String batchId, JobFile.Limits limits) throws IOException {
         String given = place.given();
-        Disk.Read read = disk.read(place.file(), JobFile.MAX_BYTES);
+        Disk.Read read = disk.read(place.file(), limits.bytes());
         if (read.kind == Disk.Kind.MISSING) { throw missing(given); }
         if (read.kind == Disk.Kind.TOO_LARGE) {
             throw new SealedJobFileException("the job file is too large", "job_file_invalid", given);
@@ -84,9 +114,9 @@ final class JobFiles {
         if (read.data.length == 0 && batchId == null) { throw empty(place.file(), place); }
         JobFile job;
         try {
-            job = JobFile.decode(read.data);
+            job = JobFile.decode(read.data, limits);
         } catch (SealedJobFileException broken) {
-            throw new SealedJobFileException(broken.getMessage(), broken.getReason(), given);
+            throw at(place, broken, MORE_MEMORY);
         }
         if (batchId != null && !job.view.batchId.equals(batchId)) {
             throw new SealedJobFileException(place.file().getFileName() + " now holds another batch", "job_file_changed", given);
@@ -119,7 +149,7 @@ final class JobFiles {
                         file.replace();
                         return new Changed(before, after);
                     }
-                    data = after.checkedBytes();
+                    data = after.checkedBytes(JobFile.Limits.NONE);
                 }
                 if (file != null) { file.discard(); }
                 file = new NewFile(disk, place.file(), place.given());

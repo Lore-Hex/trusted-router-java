@@ -40,4 +40,14 @@ class Machine {
     Disk disk() {
         return Disk.SYSTEM;
     }
+
+    /** What a job file that is opened may take. */
+    JobFile.Limits jobFileLimits() {
+        return JobFile.Limits.OPENED;
+    }
+
+    /** How much memory the values of a stored body may take. */
+    long memory() {
+        return StrictJson.MAX_MEMORY;
+    }
 }

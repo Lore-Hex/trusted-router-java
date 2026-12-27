@@ -70,8 +70,8 @@ public final class SealedBatchStatus {
     /**
      * The gateway's word as it gave it: not signed, and unchecked.
      *
-     * @return the counts, or null when there are none, or when there is something under their name that is longer
-     *     than 4 KiB
+     * @return the counts, or null when there are none, or when what is under their name is longer than 4 KiB as JSON
+     *     in ASCII, in which every other character is an escape
      */
     public JsonElement getRequestCounts() { return requestCounts; }
 

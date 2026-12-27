@@ -119,6 +119,17 @@ final class JobCreator {
     /** The key that was decided on, with the header and the sender context that belong to it. */
     private record Decided(CheckedRecipient key, Header header, Hpke.Sender sender) {}
 
+    /** A new job whose files are both on the disk, with the body as it was read from there. */
+    private static final class Made {
+        final JobFile job;
+        final byte[] stored;
+
+        Made(JobFile job, byte[] stored) {
+            this.job = job;
+            this.stored = stored;
+        }
+    }
+
     /** The batch that a create's header belongs to: the SHA-256 of the API key that it goes with. */
     private String owner() throws SealedFormatException {
         String apiKey = gateway.apiKey();
@@ -205,13 +216,22 @@ final class JobCreator {
     // --- a new batch --------------------------------------------------------------------------------------------------
 
     /**
-     * Makes a batch and settles its create.
+     * Makes a batch and settles its create. By the time that it is sent, nothing is held any more of what it was made
+     * from: the rest of the work needs that memory.
+     */
+    JobFile create(JobPlace place, JobPlace replaces, NewBatch batch, Duration allowed) throws IOException {
+        Made made = made(place, replaces, batch);
+        return sender.send(place, made.job, made.stored, batch.resultKey, allowed, true);
+    }
+
+    /**
+     * Makes a batch, up to its two files on the disk.
      *
      * <p>Everything that can wait, or fail for other reasons, comes first: the files' names, what the check of the
      * key needs, the result key, the requests in their form and their size, and the body's file under a temporary
      * name. From the final decision to the first send nothing waits.
      */
-    JobFile create(JobPlace place, JobPlace replaces, NewBatch batch, Duration allowed) throws IOException {
+    private Made made(JobPlace place, JobPlace replaces, NewBatch batch) throws IOException {
         String owner = owner();
         String endpoint = Values.text(batch.endpoint, "endpoint", Values.MAX_ENDPOINT_BYTES);
         String model = Values.text(batch.model, "model", Values.MAX_MODEL_BYTES);
@@ -237,7 +257,7 @@ final class JobCreator {
             BatchView view = new BatchView(to.header.encode(), to.sender.enc, epoch.id, epoch.resultSigningKey);
             job = JobFile.sealed(view, resultKey, epoch.sealNotAfter, epoch.openNotAfter, to.key.evidence(),
                     JobPlace.bodyName(place.file()), replaced, batch.keepCustomIds ? requests.customIds : null);
-            encoded = job.checkedBytes();
+            encoded = folder.files.ofNew(place, job);
             original = written.write(body);
             if (replaces != null) { requireStillReplaceable(replaces, replaced); }
             written.publish();
@@ -249,8 +269,7 @@ final class JobCreator {
         IOException unsynced = folder.disk.syncFolder(place.body());
         writeJobFile(place, job, encoded, original);
         requireSynced(unsynced == null ? folder.disk.syncFolder(place.file()) : unsynced, place, "The batch was not sent");
-        byte[] stored = storedAgain(place, body, encoded, original);
-        return sender.send(place, job, stored, batch.resultKey, allowed, true);
+        return new Made(job, storedAgain(place, body, encoded, original));
     }
 
     /** A new batch takes no name that anything has, and a link has its name wherever it leads. */

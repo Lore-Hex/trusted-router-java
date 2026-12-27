@@ -34,6 +34,7 @@ import com.trustedrouter.errors.InternalException;
 import com.trustedrouter.internal.SingleSender.Reply;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -55,6 +56,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -130,6 +132,24 @@ class CreateTest {
                 .containsExactly("first", "second", "third");
     }
 
+    /** A process with little memory needs it to save what becomes of the batch. */
+    @Test
+    void theRequestsAreNotHeldAnyMoreWhenTheyAreSent() throws Exception {
+        List<WeakReference<byte[]>> texts = new ArrayList<>();
+        Iterable<RequestItem> requests = () -> Stream.of("a", "b").map(id -> {
+            RequestItem item = new RequestItem(id, new JsonObject());
+            texts.add(new WeakReference<>(item.text));
+            return item;
+        }).iterator();
+        gateway.onCreate = body -> {
+            System.gc();
+            assertThat(texts).hasSize(2).allMatch(text -> text.get() == null);
+        };
+        BatchRuntime.withoutProductionTrust(world.time, gateway, world.checker).create(new NewBatch(world.file(),
+                World.ENDPOINT, World.MODEL, requests, null, true, null, null, Duration.ZERO));
+        assertThat(world.held().requests).hasSize(2);
+    }
+
     @Test
     void theAnswersKeyIsInTheJobFileAndNowhereElse() throws Exception {
         gateway.createAnswers.add(lost());
@@ -151,7 +171,7 @@ class CreateTest {
         for (String name : List.of("a.json", "b.json", "c.json")) {
             SealedBatchJob job = world.create(world.orders().jobFile(world.file(name)));
             JsonObject stored = world.stored(name);
-            CreateBody body = CreateBody.parse(world.sent(gateway.bodies.size() - 1));
+            CreateBody body = Vectors.bodyOf(world.sent(gateway.bodies.size() - 1));
             seen.add(job.getId());
             seen.add(stored.getAsJsonObject("result_key").get("private_seed").getAsString());
             seen.add(stored.getAsJsonObject("result_key").get("public_key").getAsString());

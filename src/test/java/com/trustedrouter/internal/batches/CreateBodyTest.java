@@ -41,7 +41,7 @@ class CreateBodyTest {
         assertThat(body).startsWith("{\"endpoint\":\"/a\",\"model\":\"<&>\",\"seal\":{\"v\":1,")
                 .contains(",\"count\":1},\"pool\":{\"max_price\":\"5%\",\"finish_within\":\"instant\"},\"requests\":[\"")
                 .endsWith("\"" + Bytes.base64(new byte[17]) + "\"]}").doesNotContain(OWNER);
-        CreateBody read = CreateBody.parse(utf8(body));
+        CreateBody read = Vectors.bodyOf(utf8(body));
         assertThat(read.pool.minPrivacy).isEqualTo("confidential");
         assertThat(read.pool.onDeadline).isEqualTo("spot");
     }
@@ -54,7 +54,7 @@ class CreateBodyTest {
                 Suite.XWING, new byte[1216], pool);
         assertThat(longest.encode()).hasSize(3333);
         byte[] item = new byte[17];
-        CreateBody read = CreateBody.parse(CreateBody.write(longest, new byte[1120], index -> item));
+        CreateBody read = Vectors.bodyOf(CreateBody.write(longest, new byte[1120], index -> item));
         assertThat(read.requests).hasSize(50_000);
         assertThat(Header.parse(longest.encode()).pool.asSent()).isEqualTo(pool.asSent());
     }
@@ -120,28 +120,28 @@ class CreateBodyTest {
 
     @Test
     void aBodyIsRefusedForOneRuleAtATime() throws Exception {
-        assertThat(CreateBody.parse(changed(v -> { })).requests).hasSize(3);
+        assertThat(Vectors.bodyOf(changed(v -> { })).requests).hasSize(3);
         byte[] spaced = Arrays.copyOf(changed(v -> { }), CreateBody.MAX_BYTES);
         Arrays.fill(spaced, changed(v -> { }).length, spaced.length, (byte) ' ');
-        assertThat(CreateBody.parse(spaced).requests).hasSize(3);
-        refused("create_too_large", () -> CreateBody.parse(Arrays.copyOf(spaced, spaced.length + 1)));
-        refused("create_not_json", () -> CreateBody.parse(utf8("{")));
-        refused("create_fields", () -> CreateBody.parse(utf8("[]")));
-        refused("create_fields", () -> CreateBody.parse(changed(v -> v.addProperty("more", 1))));
-        refused("create_fields", () -> CreateBody.parse(changed(v -> v.remove("model"))));
-        refused("create_fields", () -> CreateBody.parse(changed(v -> v.add("requests", new JsonObject()))));
-        refused("invalid_value", () -> CreateBody.parse(changed(v -> v.addProperty("endpoint", ""))));
-        refused("duplicate_field", () -> CreateBody.parse(utf8(sample().toString().replace("{\"endpoint\":\"",
+        assertThat(Vectors.bodyOf(spaced).requests).hasSize(3);
+        refused("create_too_large", () -> Vectors.bodyOf(Arrays.copyOf(spaced, spaced.length + 1)));
+        refused("create_not_json", () -> Vectors.bodyOf(utf8("{")));
+        refused("create_fields", () -> Vectors.bodyOf(utf8("[]")));
+        refused("create_fields", () -> Vectors.bodyOf(changed(v -> v.addProperty("more", 1))));
+        refused("create_fields", () -> Vectors.bodyOf(changed(v -> v.remove("model"))));
+        refused("create_fields", () -> Vectors.bodyOf(changed(v -> v.add("requests", new JsonObject()))));
+        refused("invalid_value", () -> Vectors.bodyOf(changed(v -> v.addProperty("endpoint", ""))));
+        refused("duplicate_field", () -> Vectors.bodyOf(utf8(sample().toString().replace("{\"endpoint\":\"",
                 "{\"endpoint\":\"/a\",\"endpoint\":\""))));
         for (JsonPrimitive request : List.of(new JsonPrimitive(Bytes.base64(new byte[16])),
                 new JsonPrimitive("A".repeat(23) + "B="), new JsonPrimitive(7))) {
             refused("invalid_request", request.isString() ? "at least 17 bytes" : "every request is a string",
-                    request.toString(), () -> CreateBody.parse(changed(v -> v.getAsJsonArray("requests").set(1, request))));
+                    request.toString(), () -> Vectors.bodyOf(changed(v -> v.getAsJsonArray("requests").set(1, request))));
         }
-        refused("invalid_request", "no escapes", "", () -> CreateBody.parse(
+        refused("invalid_request", "no escapes", "", () -> Vectors.bodyOf(
                 utf8(sample().toString().replace("\"requests\":[\"", "\"requests\":[\"\\u0041"))));
-        refused("invalid_request", "number of requests", "", () -> CreateBody.parse(changed(v -> v.add("requests", new JsonArray()))));
-        refused("count_mismatch", () -> CreateBody.parse(changed(v -> v.getAsJsonArray("requests").remove(0))));
+        refused("invalid_request", "number of requests", "", () -> Vectors.bodyOf(changed(v -> v.add("requests", new JsonArray()))));
+        refused("count_mismatch", () -> Vectors.bodyOf(changed(v -> v.getAsJsonArray("requests").remove(0))));
     }
 
     @Test

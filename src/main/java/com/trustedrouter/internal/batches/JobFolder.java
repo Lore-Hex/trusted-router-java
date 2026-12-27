@@ -11,10 +11,13 @@ import java.util.Arrays;
 final class JobFolder {
     final Disk disk;
     final JobFiles files;
+    /** How much memory the values of a stored body may take. */
+    private final long memory;
 
-    JobFolder(Disk disk) {
-        this.disk = disk;
-        this.files = new JobFiles(disk);
+    JobFolder(Machine machine) {
+        this.disk = machine.disk();
+        this.files = new JobFiles(disk, machine.jobFileLimits());
+        this.memory = machine.memory();
     }
 
     /** The stored body, or null when there is none. It is this job's create, or it is refused. */
@@ -27,12 +30,17 @@ final class JobFolder {
         byte[] header;
         byte[] enc;
         try {
-            CreateBody create = CreateBody.parse(read.data);
+            CreateBody create = CreateBody.parse(read.data, memory);
             SealBlock seal = create.seal;
             header = new Header(seal.suite, seal.epoch, create.endpoint, create.model, seal.count,
                     job.view.parsed.owner, seal.sealId, seal.resultSuite, seal.resultPublic, create.pool).encode();
             enc = seal.enc;
         } catch (SealedFormatException broken) {
+            if (broken.getReason().equals(ApiAnswers.TOO_LARGE)) {
+                throw new SealedJobFileException(broken.getDetail() + ", the limit in this process. That says nothing against "
+                        + "the file: keep both files, and send it again from a process with more memory (-Xmx)",
+                        broken.getReason(), file.toString());
+            }
             throw new SealedJobFileException("the stored body is not a sealed create (" + broken.getReason()
                     + "); it is not sent", "body_invalid", file.toString());
         }

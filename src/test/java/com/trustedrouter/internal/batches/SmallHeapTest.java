@@ -1,5 +1,6 @@
 package com.trustedrouter.internal.batches;
 
+import static com.trustedrouter.internal.batches.Refusals.refused;
 import static com.trustedrouter.internal.batches.StandInGateway.always;
 import static com.trustedrouter.internal.batches.StandInGateway.finished;
 import static com.trustedrouter.internal.batches.StandInGateway.running;
@@ -7,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.trustedrouter.internal.SingleSender.Reply;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,9 +20,10 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The limits of a read are shares of the memory that the process may use. Here a process has 128 MiB, and each read has
- * as many bytes and as many values as it may have there. The process does with them all that the library does with a read:
- * it does not run out of memory, and it holds nothing of one read when the next one comes.
+ * The limits of a read and of a job file are shares of the memory that the process may use. Here a process has 128 MiB,
+ * and each read has as many bytes and as many values as it may have there. The process does with them all that the library
+ * does with a read, and it does not run out of memory. Of one read it holds the status and the counts while it reads the
+ * batch that the job replaces, and nothing when it reads the job again.
  */
 @Timeout(300)
 class SmallHeapTest {
@@ -30,6 +33,7 @@ class SmallHeapTest {
     /** The limits of the process, as it says them itself: a part of its memory can be out of reach of its programs. */
     private int bytes;
     private long memory;
+    private long jobMemory;
 
     /** What the program said, one line for each thing that it has done. */
     private List<String> said(String collector, String... given) throws Exception {
@@ -84,6 +88,33 @@ class SmallHeapTest {
         return answers;
     }
 
+    /** An answer that is one text, but for little: it says nothing more, and it says that to the end of its bytes. */
+    private Reply withLongStatus(StandInGateway.Job job) {
+        JsonObject answer = running(job);
+        answer.addProperty("status", "");
+        answer.addProperty("status", "x".repeat(bytes - answer.toString().length()));
+        Reply reply = StandInGateway.reply(200, answer);
+        assertThat(reply.body()).hasSize(bytes);
+        return reply;
+    }
+
+    /** A job whose create had no answer, with the largest body that there is, and with a job file at its limit here. */
+    private World.Given largestJob() throws Exception {
+        String request = "{\"custom_id\":\"large\",\"body\":{\"text\":\"" + "x".repeat(7_800_000) + "\"}}";
+        World.Given large = world.sealed("large.json", List.of(request), null, null, null);
+        assertThat(Files.size(world.body("large.json"))).isBetween(10_400_000L, (long) CreateBody.MAX_BYTES);
+        JsonObject stored = world.stored("large.json");
+        JsonArray ids = new JsonArray();
+        ids.add("");
+        stored.add("custom_ids", ids);
+        ids.set(0, new JsonPrimitive("x".repeat((int) (jobMemory - StandInGateway.memoryOf(stored)))));
+        byte[] raw = JsonText.ascii(stored);
+        assertThat(JobFile.decode(raw, new JobFile.Limits(raw.length, jobMemory)).customIds).hasSize(1);
+        refused("too_large", () -> JobFile.decode(raw, new JobFile.Limits(raw.length, jobMemory - 1)));
+        Files.write(world.file("large.json"), raw);
+        return large;
+    }
+
     private void readsTheLargest(String collector) throws Exception {
         world = new World(folder);
         World.Given first = world.sealed("first.json", List.of("{}"), null, null, null);
@@ -93,6 +124,7 @@ class SmallHeapTest {
             String[] limits = said(collector, server.url()).get(0).split(" ");
             bytes = Integer.parseInt(limits[0]);
             memory = Long.parseLong(limits[1]);
+            jobMemory = Long.parseLong(limits[2]);
             assertThat(Math.min(bytes, memory)).isGreaterThan(15 << 20);
 
             StandInGateway.Job old = first.batch();
@@ -107,17 +139,25 @@ class SmallHeapTest {
             Reply unsigned = filled(finished(job, world.gateway.summaryOf(job, other, Holder.AS_IT_IS), three(job, other)), "unknown");
             Path saved = folder.resolve("saved.json");
             Files.write(saved, ended.body());
-            for (Reply reply : List.of(runs, replaced, unsigned, replaced, runs, replaced, ended, replaced, ended)) {
+            Reply said = withLongStatus(job);
+            for (Reply reply : List.of(runs, replaced, unsigned, replaced, said, replaced, runs, replaced, ended, replaced, ended)) {
                 world.gateway.readAnswers.add(always(reply));
             }
             assertThat(said(collector, server.url(), world.file("second.json").toString(), "refresh", "refused", "await",
                     "results", saved.toString())).containsExactly(
                     "refresh in_progress answer",
                     "refused summary_signature answer",
-                    "await completed answer",
+                    "await completed answer, with something held while the replaced batch was read",
                     "result 0 with values", "result 1 with values", "result 2 with values",
                     "verified 3");
             assertThat(world.gateway.readAnswers).isEmpty();
+
+            // The outcome is saved while the job is there several times over, and beside it the largest read.
+            World.Given large = largestJob();
+            world.gateway.readAnswers.add(always(filled(running(large.batch()), "unknown")));
+            assertThat(said(collector, server.url(), world.file("large.json").toString(), "saved")).containsExactly("saved accepted");
+            assertThat(world.stored("large.json").has("receipt")).isTrue();
+            assertThat(world.names()).contains("large.json").doesNotContain("large.body");
         }
     }
 

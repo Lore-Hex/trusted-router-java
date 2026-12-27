@@ -184,8 +184,10 @@ com/trustedrouter/internal/batches/Hpke$Sender.class
 com/trustedrouter/internal/batches/Hpke.class
 com/trustedrouter/internal/batches/JobCreator$Decided.class
 com/trustedrouter/internal/batches/JobCreator$Draft.class
+com/trustedrouter/internal/batches/JobCreator$Made.class
 com/trustedrouter/internal/batches/JobCreator$Requests.class
 com/trustedrouter/internal/batches/JobCreator.class
+com/trustedrouter/internal/batches/JobFile$Limits.class
 com/trustedrouter/internal/batches/JobFile$Replaces.class
 com/trustedrouter/internal/batches/JobFile$ResultKey.class
 com/trustedrouter/internal/batches/JobFile.class
