@@ -31,7 +31,7 @@ silently falls back to the control plane.
 [source release](https://github.com/Lore-Hex/trusted-router-java/releases/tag/v0.5.0).
 It is not yet available from Maven Central. Publication is blocked on the repository's
 Maven Central credentials and signing key. Until those are configured, install the tagged
-source into your local Maven repository:
+source into your local Maven repository. The build needs JDK 17 and `python3`:
 
 ```sh
 git clone --branch v0.5.0 --depth 1 https://github.com/Lore-Hex/trusted-router-java.git
