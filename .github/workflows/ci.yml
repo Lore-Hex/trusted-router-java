@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: ./gradlew check javadoc -PlocalPublication
       - name: Boundary mutation gate
-        run: python3 scripts/mutation_check.py
+        run: python3 scripts/mutation_check.py --group boundary
       - name: Static gate negative controls
         run: python3 scripts/static_gate_check.py
       - name: Upload coverage
@@ -44,6 +44,32 @@ jobs:
           name: coverage
           path: build/reports/jacoco/test
           retention-days: 7
+
+  batch-mutations:
+    # Each recorded change of the batch client is run once, by one of the parts.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      # The gate itself works offline. One test of each task fetches all that both need.
+      - name: Fetch the dependencies
+        run: >-
+          ./gradlew test --tests '*.BytesTest' sigstoreTest --tests '*.theAuthorityHoldsAtTheLogsTimeToo'
+          -x jacocoTestReport
+      - name: Batch mutation gate
+        run: python3 scripts/mutation_check.py --group batches --shard "${{ matrix.part }}/${{ strategy.job-total }}" --jobs 4
 
   publication:
     runs-on: ubuntu-latest

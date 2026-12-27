@@ -9,7 +9,7 @@ import java.util.Locale;
 /** Typed provider routing, privacy, billing, and performance preferences. */
 public final class ProviderPreferences {
     /**
-     * Allows any provider privacy level.
+     * Allows any provider privacy level. {@code "open"} means the same.
      */
     public static final String PRIVACY_ANY = "any";
     /**
@@ -187,7 +187,7 @@ public final class ProviderPreferences {
          */
         public Builder minimumPrivacy(String privacy) {
             requireOneOf("minimumPrivacy", privacy,
-                    "any", "no_store", "zdr", "verified", "trusted", "confidential", "e2e", "e2ee");
+                    "any", "open", "no_store", "zdr", "verified", "trusted", "confidential", "e2e", "e2ee");
             value.addProperty("min_privacy", privacy.toLowerCase(Locale.ROOT));
             return this;
         }

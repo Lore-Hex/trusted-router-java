@@ -12,7 +12,8 @@ OUT = ROOT / 'build/generated/examples'
 IMPORTS = '\n'.join('import ' + package + '.*;' for package in (
     'com.trustedrouter', 'com.trustedrouter.models', 'com.trustedrouter.requests',
     'com.trustedrouter.oauth', 'com.trustedrouter.streaming', 'com.trustedrouter.errors',
-    'com.trustedrouter.attestation', 'com.trustedrouter.receipts', 'com.google.gson', 'java.util'))
+    'com.trustedrouter.attestation', 'com.trustedrouter.receipts', 'com.trustedrouter.batches',
+    'com.google.gson', 'java.nio.file', 'java.time', 'java.util'))
 # Fragments refer to values supplied by the surrounding application. These are typed
 # real SDK values, not stub SDK classes. Local declarations shadow these fields.
 CONTEXT = '''
@@ -64,7 +65,7 @@ def main():
                 assert xml.tag == 'dependency', origin
                 assert xml.findtext('groupId') == 'com.trustedrouter', origin
                 assert xml.findtext('artifactId') == 'trusted-router', origin
-                assert xml.findtext('version') == '0.4.3', origin
+                assert xml.findtext('version') == '0.5.0', origin
                 check = 'parsed and matched to published Maven coordinates'
             elif language in ('bash', 'sh'):
                 # Syntax-check shell snippets only where a POSIX bash exists: on Windows,

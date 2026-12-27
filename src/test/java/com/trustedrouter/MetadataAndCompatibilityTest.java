@@ -77,6 +77,9 @@ final class MetadataAndCompatibilityTest {
             assertThat(rules).contains("com.trustedrouter.models.**")
                     .contains("com.trustedrouter.oauth.OAuthToken")
                     .contains("<fields>");
+            // The optional library is not in every application, and the one class that uses it is found by its name.
+            assertThat(rules).contains("-keep class com.trustedrouter.internal.batches.SigstoreLibrary {")
+                    .contains("<init>();").contains("-dontwarn dev.sigstore.**");
         }
     }
 

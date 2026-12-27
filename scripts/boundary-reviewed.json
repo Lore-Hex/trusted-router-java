@@ -21,10 +21,10 @@
     "site": [
       "src/main/java/com/trustedrouter/TrustedRouterAsyncClient.java",
       "BroadCatch",
-      "} catch (Exception error) {"
+      "} catch (Exception | Error error) {"
     ],
     "count": 1,
-    "reason": "The future completes exceptionally with the original failure."
+    "reason": "The future completes exceptionally with the original failure, an Error included."
   },
   {
     "site": [
@@ -574,6 +574,177 @@
     ],
     "count": 1,
     "reason": "Central object/string guard checks the precise JSON kind before extraction."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/CreateSender.java",
+      "BroadCatch",
+      "} catch (IOException | RuntimeException failed) {"
+    ],
+    "count": 1,
+    "reason": "Nothing is swallowed: a call that was ended meanwhile says so, and otherwise the failure, which can be that of the caller's own result key, goes on as it is."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/CreateSender.java",
+      "WireSwitch",
+      "return switch (answer.kind()) {"
+    ],
+    "count": 1,
+    "reason": "An enum of this package, made by CreateAnswer; every kind that is not named is an answer that said no."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/CustodyBundle.java",
+      "BroadCatch",
+      "} catch (Exception | LinkageError failed) {"
+    ],
+    "count": 1,
+    "reason": "Whatever the optional library throws, a class of its own that is missing included, the list is refused with one fixed text: an error of the library's can quote the bundle."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/CustodyBundle.java",
+      "InputLaundering",
+      "long time = at != null && LOG_TIME.matcher(at).matches() ? Long.parseLong(at) : Long.MAX_VALUE;"
+    ],
+    "count": 1,
+    "reason": "The pattern allows at most 16 digits."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/JobCreator.java",
+      "BroadCatch",
+      "} catch (IOException | RuntimeException | Error failed) {"
+    ],
+    "count": 1,
+    "reason": "Nothing is swallowed: the body without its job file is taken away, and the failure goes on as it is."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+      "BroadCatch",
+      "} catch (IOException | RuntimeException failed) {"
+    ],
+    "count": 1,
+    "reason": "Nothing is swallowed: a call that was ended meanwhile says so, and otherwise the failure, which can be that of the caller's own result key, goes on as it is."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/Json.java",
+      "InputLaundering",
+      "double number = Double.parseDouble(spelling);"
+    ],
+    "count": 1,
+    "reason": "The spelling is that of a JSON number; the range and the whole value are checked next."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/Json.java",
+      "InputLaundering",
+      "long number = Long.parseLong(spelling);"
+    ],
+    "count": 1,
+    "reason": "The spelling has at most 17 characters, each a digit after an optional sign."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/Json.java",
+      "JsonExtraction",
+      "return (value instanceof JsonPrimitive primitive && primitive.isBoolean()) ? primitive.getAsBoolean() : null;"
+    ],
+    "count": 1,
+    "reason": "Only a JSON boolean gives its value; any other value gives null."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/Json.java",
+      "JsonExtraction",
+      "return (value instanceof JsonPrimitive primitive && primitive.isNumber()) ? primitive.getAsString() : null;"
+    ],
+    "count": 1,
+    "reason": "Only a JSON number gives its spelling; any other value gives null."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/Json.java",
+      "JsonExtraction",
+      "return (value instanceof JsonPrimitive primitive && primitive.isString()) ? primitive.getAsString() : null;"
+    ],
+    "count": 1,
+    "reason": "Only a JSON string gives its text; any other value gives null, which every caller refuses or treats as absent."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/JsonText.java",
+      "JsonExtraction",
+      "String spelling = value.getAsString();"
+    ],
+    "count": 1,
+    "reason": "A number of the caller's; its spelling is checked against the JSON grammar before it is written."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/JsonText.java",
+      "JsonExtraction",
+      "out.append(value.getAsBoolean());"
+    ],
+    "count": 1,
+    "reason": "Follows isBoolean."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/JsonText.java",
+      "JsonExtraction",
+      "string(value.getAsString());"
+    ],
+    "count": 1,
+    "reason": "Follows isString."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/ProductionChecker.java",
+      "BroadCatch",
+      "} catch (Exception | LinkageError failed) {"
+    ],
+    "count": 1,
+    "reason": "An update of the Sigstore root that fails in any way counts as failed: the root in use stays, or the check refuses for want of one."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/SpelledNumber.java",
+      "InputLaundering",
+      "return Double.parseDouble(spelling);"
+    ],
+    "count": 1,
+    "reason": "The spelling is that of a JSON number."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/SpelledNumber.java",
+      "InputLaundering",
+      "return Long.parseLong(spelling);"
+    ],
+    "count": 1,
+    "reason": "The spelling is that of a JSON number; one that is no long goes through its binary64 value, as Gson's own lazy number does."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/Values.java",
+      "InputLaundering",
+      "long first = Long.parseLong(part.group(1));"
+    ],
+    "count": 1,
+    "reason": "The pattern allows at most 16 digits."
+  },
+  {
+    "site": [
+      "src/main/java/com/trustedrouter/internal/batches/Values.java",
+      "InputLaundering",
+      "long last = part.group(2) == null ? first : Long.parseLong(part.group(2));"
+    ],
+    "count": 1,
+    "reason": "The pattern allows at most 16 digits."
   },
   {
     "site": [

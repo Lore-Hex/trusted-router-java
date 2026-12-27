@@ -13,3 +13,7 @@ tests. Tests must be deterministic and must not call production providers.
 
 Keep API keys, prompts, outputs, signing keys, and provider credentials out of fixtures and logs.
 Use MockWebServer for HTTP contract tests.
+
+The optional Sigstore library is on the class path of the tests in `src/sigstoreTest` alone
+(`./gradlew sigstoreTest`, which `check` runs). All other tests run without it, as an application
+does that has not added it.

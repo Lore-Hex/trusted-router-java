@@ -4,12 +4,14 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.trustedrouter.attestation.AttestationPolicy;
 import com.trustedrouter.attestation.GatewayAttestation;
+import com.trustedrouter.batches.Batches;
 import com.trustedrouter.errors.InternalException;
 import com.trustedrouter.errors.TrustedRouterException;
 import com.trustedrouter.internal.AttestationHttp;
 import com.trustedrouter.internal.RequestFactory;
 import com.trustedrouter.internal.ResponseInputStream;
 import com.trustedrouter.internal.Transport;
+import com.trustedrouter.internal.batches.BatchRuntime;
 import com.trustedrouter.models.ActivityResponse;
 import com.trustedrouter.models.AuthSessionResponse;
 import com.trustedrouter.models.BroadcastDestination;
@@ -104,6 +106,13 @@ public final class TrustedRouterClient implements Closeable {
      * @return an asynchronous client sharing this client
      */
     public TrustedRouterAsyncClient async() { return new TrustedRouterAsyncClient(this, options.getAsyncExecutor()); }
+
+    /**
+     * The calls for batches of requests: end-to-end encrypted ones, Pool orders and plain ones.
+     *
+     * @return the calls, which use this client's API key and connections
+     */
+    public Batches batches() { return new Batches(new BatchRuntime(transport)); }
 
     /**
      * Flushes pending client telemetry once, bounded by 2 s, and stops the

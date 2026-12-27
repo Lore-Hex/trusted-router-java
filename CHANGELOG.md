@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0
+
+- End-to-end encrypted (sealed) batches, for `/v1/chat/completions`, `/v1/responses`, `/v1/messages`
+  and `/v1/embeddings`. `client.batches().create(...)` checks the gateway's sealing key, encrypts each
+  request on your machine, keeps the job in a file, and sends the batch. `await` follows it, and
+  `results()` gives the answers, each verified and opened on your machine. The job file is the one of the
+  Python, JavaScript and Go SDKs. Making a new sealed batch needs one more library,
+  `dev.sigstore:sigstore-java:2.4.0`, which this SDK does not bring along.
+- Sealed Pool orders: a new sealed batch takes the terms of an order in its `pool`.
+- Unsealed batches, over the plain batch API: `createUnsealed` and `retrieveUnsealed`.
+- `client.async().batches()` has the same calls with futures.
+- In the asynchronous client an `Error` in a call now ends its future, which never completed before. The
+  interrupt of `cancel(true)` no longer stays with the executor's thread when the call is over. A stream
+  that was just being opened for a cancelled future is closed.
+- `ProviderPreferences` accepts `open` as a minimum privacy level, beside `any`, which means the same.
+
 ## 0.4.3
 
 - The README and `PARITY.md` say that this SDK has no calls for batches, and that the Python,

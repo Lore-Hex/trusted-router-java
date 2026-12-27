@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.trustedrouter"
-version = providers.gradleProperty("VERSION_NAME").orElse("0.4.3").get()
+version = providers.gradleProperty("VERSION_NAME").orElse("0.5.0").get()
 description = "Java, Kotlin, and Android SDK for TrustedRouter"
 
 repositories {
@@ -48,6 +48,12 @@ tasks.named<JavaCompile>("compileJava") {
     options.compilerArgs.addAll(listOf("-Xmaxerrs", "1000", "-Xmaxwarns", "1000"))
 }
 
+// Class files of the Sigstore library name annotations whose own classes it does not bring along, and
+// javac warns of that. So this one lint is off for the two tasks that see the library.
+tasks.withType<JavaCompile>().matching { it.name in setOf("compileJava", "compileSigstoreTestJava") }.configureEach {
+    options.compilerArgs.add("-Xlint:-classfile")
+}
+
 // Tests retain javac -Xlint:all -Werror; production is the Error Prone gate.
 tasks.named<JavaCompile>("compileTestJava") {
     options.errorprone.isEnabled.set(false)
@@ -82,6 +88,9 @@ dependencies {
 
     api("com.squareup.okhttp3:okhttp:5.3.0")
     api("com.google.code.gson:gson:2.13.2")
+    // Checks the signed list of gateway images before a new sealed batch. An application that
+    // creates sealed batches adds it to its own build; nothing else needs it.
+    compileOnly("dev.sigstore:sigstore-java:2.4.0")
 
     testImplementation(platform("org.junit:junit-bom:5.13.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -95,6 +104,26 @@ tasks.test {
     useJUnitPlatform()
     finalizedBy(tasks.jacocoTestReport)
 }
+
+// The tests that need the Sigstore library. The other tests run without it, and with the
+// versions of the SDK's own dependencies, as in an application that does not add it.
+val sigstoreTest by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output + sourceSets.test.get().output
+    runtimeClasspath += sourceSets.main.get().output + sourceSets.test.get().output
+}
+configurations.named(sigstoreTest.implementationConfigurationName) { extendsFrom(configurations.testImplementation.get()) }
+configurations.named(sigstoreTest.runtimeOnlyConfigurationName) { extendsFrom(configurations.testRuntimeOnly.get()) }
+dependencies { add(sigstoreTest.implementationConfigurationName, "dev.sigstore:sigstore-java:2.4.0") }
+tasks.named<JavaCompile>(sigstoreTest.compileJavaTaskName) { options.errorprone.isEnabled.set(false) }
+val sigstoreTestTask = tasks.register<Test>("sigstoreTest") {
+    description = "Runs the tests that need the Sigstore library."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    useJUnitPlatform()
+    testClassesDirs = sigstoreTest.output.classesDirs
+    classpath = sigstoreTest.runtimeClasspath
+    shouldRunAfter(tasks.test)
+}
+tasks.check { dependsOn(sigstoreTestTask) }
 
 tasks.jacocoTestReport {
     dependsOn(tasks.test)

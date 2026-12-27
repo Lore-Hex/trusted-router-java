@@ -11,10 +11,16 @@ import java.io.InterruptedIOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.Call;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import okhttp3.Request;
 import okhttp3.Response;
 
 /**
@@ -101,6 +107,7 @@ public final class Transport {
     /** Internal cancellation bridge used by the CompletableFuture facade. */
     public static final class CancellationToken {
         private final AtomicBoolean cancelled = new AtomicBoolean();
+        private final CompletableFuture<Void> stopped = new CompletableFuture<>();
         private final AtomicReference<Call> call = new AtomicReference<Call>();
 
         /**
@@ -108,6 +115,7 @@ public final class Transport {
          */
         public void cancel() {
             cancelled.set(true);
+            stopped.complete(null);
             Call active = call.get();
             if (active != null) {
                 active.cancel();
@@ -115,6 +123,20 @@ public final class Transport {
         }
 
         boolean isCancelled() { return cancelled.get(); }
+
+        /** Waits for this long, or until the token is cancelled, which it then says. */
+        boolean awaitCancelled(long millis) throws InterruptedException {
+            try {
+                stopped.get(millis, TimeUnit.MILLISECONDS);
+                return true;
+            } catch (TimeoutException | ExecutionException stillRunning) {
+                return false;
+            }
+        }
+
+        /** Completes, with null, when the token is cancelled. */
+        CompletableFuture<Void> stopped() { return stopped; }
+
         void attach(Call value) {
             call.set(value);
             if (cancelled.get()) {
@@ -138,6 +160,15 @@ public final class Transport {
      */
     public static void bindCancellation(CancellationToken token) {
         CANCELLATION.set(token);
+    }
+
+    /**
+     * The token of the current worker thread.
+     *
+     * @return the token, or null on a thread that has none
+     */
+    public static CancellationToken currentCancellation() {
+        return CANCELLATION.get();
     }
 
     /** Clears the current worker's cancellation token. */
@@ -247,6 +278,16 @@ public final class Transport {
      */
     public String getControlBaseUrl() {
         return controlBaseUrl;
+    }
+
+    /**
+     * What sends the requests of sealed batches: to the configured base URL only, each of them once, and
+     * without telemetry.
+     *
+     * @return a sender on this transport's client
+     */
+    public SingleSender singleSender() {
+        return new SingleSender(requestFactory, baseUrl, options.getApiKey());
     }
 
     /**
@@ -499,6 +540,44 @@ public final class Transport {
     }
 
     /**
+     * Executes a request to a batch route, which is at the API host's root. It goes to the configured base URL
+     * only and without telemetry, and its body goes as it is. A GET is retried as any other; a POST goes once,
+     * since the batch may have been made although no answer came.
+     *
+     * @param method the method
+     * @param path the path under the API host's root
+     * @param body the JSON of the body, or null
+     * @return the response
+     * @throws TrustedRouterException if no response came
+     */
+    public Response executeBatch(String method, String path, byte[] body) throws TrustedRouterException {
+        return executeUrls(
+                Collections.singletonList(CandidateUrls.joinUrl(CandidateUrls.hostRoot(baseUrl), path)),
+                method, CallOptions.NONE, false, false, null,
+                (url, telemetryHeader) -> requestFactory.batchRequest(
+                        HttpUrl.get(url), method, body, Collections.emptyMap()));
+    }
+
+    /** Builds the request of one attempt. */
+    private interface Attempts {
+        Request request(String url, String telemetryHeader);
+    }
+
+    private Response executeUrls(
+            List<String> urls,
+            String method,
+            JsonElement body,
+            CallOptions options,
+            boolean streaming,
+            boolean allowRegionalFailover,
+            boolean includeCredentials,
+            RequestRecorder recorder) throws TrustedRouterException {
+        return executeUrls(urls, method, options, streaming, allowRegionalFailover, recorder,
+                (url, telemetryHeader) -> requestFactory.buildRequest(
+                        url, method, body, options, includeCredentials, telemetryHeader));
+    }
+
+    /**
      * The single loop. Per iteration it extracts {@code AttemptFacts} from
      * the outcome (before closing any response), asks the L1 kernel for a
      * {@code RetryDecision}, and executes it. The candidate index advances
@@ -513,12 +592,11 @@ public final class Transport {
     private Response executeUrls(
             List<String> urls,
             String method,
-            JsonElement body,
             CallOptions options,
             boolean streaming,
             boolean allowRegionalFailover,
-            boolean includeCredentials,
-            RequestRecorder recorder) throws TrustedRouterException {
+            RequestRecorder recorder,
+            Attempts attempts) throws TrustedRouterException {
         int attempt = 0;
         int baseIndex = 0;
         boolean replayable = isReplayable(method, options);
@@ -539,9 +617,7 @@ public final class Transport {
             Call call = null;
             try {
                 call = requestFactory.requestClient(options, streaming)
-                        .newCall(requestFactory.buildRequest(
-                                url, method, body, options, includeCredentials,
-                                telemetryHeader));
+                        .newCall(attempts.request(url, telemetryHeader));
                 if (cancellation != null) {
                     cancellation.attach(call);
                 }
