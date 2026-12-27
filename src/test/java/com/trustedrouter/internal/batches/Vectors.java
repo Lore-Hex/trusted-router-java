@@ -18,6 +18,7 @@ import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -195,6 +196,13 @@ final class Vectors {
     static BatchView view(JsonObject batch, String signer) throws SealedFormatException {
         return new BatchView(b64(batch.get("header_b64").getAsString()), b64(batch.get("enc_b64").getAsString()),
                 epochId(), signing(signer));
+    }
+
+    /** A JSON text with blanks after it until it has so many bytes. */
+    static byte[] filled(byte[] text, int bytes) {
+        byte[] all = Arrays.copyOf(text, bytes);
+        Arrays.fill(all, text.length, bytes, (byte) ' ');
+        return all;
     }
 
     /** Randomness that repeats the given bytes, each part for one call that asks for its length. */

@@ -73,5 +73,7 @@ class BytesTest {
         assertThat(Bytes.sha256(new byte[] {1}, new byte[] {2})).isEqualTo(Bytes.sha256(new byte[] {1, 2}));
         assertThat(Bytes.isAscii(new byte[] {0, 127})).isTrue();
         assertThat(Bytes.isAscii(Arrays.copyOf(new byte[] {-1}, 2))).isFalse();
+        assertThat(Bytes.isAscii("a\u007f")).isTrue();
+        assertThat(Bytes.isAscii("a\u0080")).isFalse();
     }
 }

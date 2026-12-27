@@ -16,6 +16,7 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,17 @@ class JobFilesTest {
         SealedBatchException error = refused(reason, detail, detail, call);
         assertThat(((SealedJobFileException) error).getPath()).isEqualTo(path.toString());
         return (SealedJobFileException) error;
+    }
+
+    /** The blanks after it are for its size alone. */
+    @Test
+    void aJobFileIsReadUpToItsLimit() throws Exception {
+        Files.write(file, Vectors.filled(job.encode(), JobFile.MAX_BYTES));
+        same(FILES.read(JobPlace.of(file)), job);
+        Files.write(file, new byte[] {' '}, StandardOpenOption.APPEND);
+        refusedAt(file, "job_file_invalid", "too large", () -> FILES.read(JobPlace.of(file)));
+        // One that was open before is read whatever its size.
+        same(FILES.read(JobPlace.of(file), job.view.batchId), job);
     }
 
     @Test

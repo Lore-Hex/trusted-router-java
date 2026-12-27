@@ -260,6 +260,7 @@ class FormatRulesTest {
                 new Row("exactly for a Pool job", Schema.FINAL_SUMMARY, changed(summary, v -> v.addProperty("batch_id", ID))),
                 new Row("run twice", Schema.FINAL_SUMMARY, changed(summary, v -> v.add("kept", keptList("1-1", "0", "1-1", "2")))),
                 new Row("order", Schema.FINAL_SUMMARY, changed(summary, v -> v.add("kept", keptList("1-1", "2", "2-1", "0")))),
+                new Row("order", Schema.FINAL_SUMMARY, changed(summary, v -> v.add("kept", keptList("1-1", "0", "2-1", "0-1")))),
                 new Row("enc does not have", Schema.SEAL_BLOCK,
                         changed(seal, v -> v.addProperty("enc", Bytes.base64(new byte[1120])))),
                 new Row("public_key does not have", Schema.SEAL_BLOCK, changed(seal, v -> v.add("result_key", otherKey))),
@@ -276,6 +277,9 @@ class FormatRulesTest {
             refused("invalid_value", row.detail(), row.detail(), () -> row.schema().rebuild(row.value()));
             refused("invalid_value", row.detail(), row.detail(), () -> row.schema().read(JsonText.ascii(row.value())));
         }
+        // The least that a ciphertext can hold is one byte, and its tag.
+        JsonObject least = changed(detail, v -> v.addProperty("ciphertext", Bytes.base64(new byte[17])));
+        assertThat(Schema.SEALED_DETAIL.read(Schema.SEALED_DETAIL.rebuild(least))).isEqualTo(least);
     }
 
     private static byte[] latin1(String text) {
@@ -414,6 +418,7 @@ class FormatRulesTest {
         refused("too_large", () -> ApiAnswers.read(utf8("{} "), 2, "answer"));
         refused("not_utf8", () -> ApiAnswers.read(new byte[] {'"', (byte) 0xff, '"'}, 9, "answer"));
         refused("byte_order_mark", () -> ApiAnswers.read(utf8("\ufeff{}"), 9, "answer"));
+        refused("byte_order_mark", () -> ApiAnswers.read(utf8("\ufeff"), 9, "answer"));
         refused("not_json", () -> ApiAnswers.read(utf8("{}x"), 9, "answer"));
         assertThat(ApiAnswers.errorCode(JsonParser.parseString("{\"error\":{\"code\":\"a\"}}"))).isEqualTo("a");
         for (String none : List.of("{\"error\":{\"code\":1}}", "{\"error\":[]}", "[]", "{}", "{\"error\":{}}", "null")) {
@@ -437,7 +442,9 @@ class FormatRulesTest {
                     () -> ApiAnswers.detailPlaintext(utf8(changed(detail, v -> v.remove(name)).toString()), 3));
         }
         refused("invalid_value", "an object", "", () -> ApiAnswers.detailPlaintext(utf8("[]"), 3));
-        refused("too_large", () -> ApiAnswers.detailPlaintext(Arrays.copyOf(utf8(detail.toString()), 8193), 3));
+        String most = detail + " ".repeat(8192 - detail.toString().length());
+        assertThat(ApiAnswers.detailPlaintext(utf8(most), 3).index()).isEqualTo(2);
+        refused("too_large", () -> ApiAnswers.detailPlaintext(utf8(most + " "), 3));
     }
 
     @Test
@@ -545,9 +552,12 @@ class FormatRulesTest {
         ReturnedAnswer signed = answer(managed, 0, "", enc);
         signed.ciphertext[0] ^= 1;
         refusedCheck(3, "answer_signature", () -> FinishedJob.checkSingle(signed, managed));
-        SealedBatchException error = refused("answer_index",
-                () -> FinishedJob.checkSingle(answer(managed, 1L << 40, "", enc), managed));
-        assertThat(((SealedCheckException) error).getIndex()).isNull();
+        // An error says an index that some batch can have, and no other.
+        for (long index : new long[] {49_999, 50_000, 1L << 40}) {
+            SealedBatchException error = refused("answer_index",
+                    () -> FinishedJob.checkSingle(answer(managed, index, "", enc), managed));
+            assertThat(((SealedCheckException) error).getIndex()).isEqualTo(index == 49_999 ? 49_999 : null);
+        }
     }
 
     @Test

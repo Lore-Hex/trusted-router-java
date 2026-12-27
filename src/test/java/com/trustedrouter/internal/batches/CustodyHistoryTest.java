@@ -111,9 +111,11 @@ class CustodyHistoryTest {
     }
 
     @Test
-    void aBundleHasTheOneFormThatIsTaken() {
-        formRefused("over 64 KiB",
-                v -> v.getAsJsonObject("messageSignature").addProperty("signature", "A".repeat(65_536)));
+    void aBundleHasTheOneFormThatIsTaken() throws Exception {
+        byte[] bundle = pair(list).bundle;
+        check(history(), new Pair(list, Vectors.filled(bundle, 65_536)));
+        refusedAt(4, "invalid_custody_bundle", "over 64 KiB",
+                () -> check(history(), new Pair(list, Vectors.filled(bundle, 65_537))));
         formRefused("another version",
                 v -> v.addProperty("mediaType", "application/vnd.dev.sigstore.bundle+json;version=0.2"));
         formRefused("another member", v -> v.addProperty("note", 1));
@@ -181,10 +183,12 @@ class CustodyHistoryTest {
 
     @Test
     void aListMustFitBeforeItsSignatureIsLookedAt() {
-        for (byte[] raw : List.of(new byte[0], Bytes.concat(list, new byte[16 * 1024]))) {
+        byte[] none = Vectors.utf8("no bundle");
+        for (byte[] raw : List.of(new byte[0], Vectors.filled(list, 16 * 1024 + 1))) {
             assertThat(refusedAt(4, "invalid_custody_list", raw.length + " bytes",
-                    () -> check(history(), new Pair(raw, Vectors.utf8("no bundle"))))).hasMessageContaining("16 KiB");
+                    () -> check(history(), new Pair(raw, none)))).hasMessageContaining("16 KiB");
         }
+        refusedAt(4, "invalid_custody_bundle", "16 KiB", () -> check(history(), new Pair(Vectors.filled(list, 16 * 1024), none)));
     }
 
     // --- beside the library -------------------------------------------------------------------------------------------
@@ -354,7 +358,7 @@ class CustodyHistoryTest {
                 digestText(Bytes.base64(Bytes.sha256(listAt(100))) + "\n"))) {
             Pair newer = pair(listAt(100), USUAL, edit);
             for (Pair[] pairs : List.of(new Pair[] {older, newer}, new Pair[] {newer, older}, new Pair[] {newer},
-                    new Pair[] {newer, newer})) {
+                    new Pair[] {newer, new Pair(newer.list, followedBySpace(newer.bundle))})) {
                 SealingEvidence evidence = check(history(), pairs).evidence();
                 assertThat(evidence.custodyList).isEqualTo(newer.list);
                 assertThat(evidence.custodyBundle).isEqualTo(newer.bundle);

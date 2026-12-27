@@ -159,9 +159,14 @@ class EvidenceRulesTest {
             refused("too_large", "handed-on", member, () -> read(200, large(member)));
             refused("too_large", "handed-on", member, () -> read(202, large(member)));
         }
+        for (String end : List.of("\"status\"", "\"status\" \t\r\n")) {
+            byte[] open = utf8("{" + " ".repeat(4096) + end);
+            refused("too_large", "handed-on", end, () -> read(200, open));
+        }
         byte[] blanks = new byte[65_537];
         Arrays.fill(blanks, (byte) ' ');
         refused("too_large", "create reply", "", () -> read(200, blanks));
+        refused("too_large", "handed-on", "64 KiB", () -> read(200, Arrays.copyOf(blanks, 65_536)));
         refused("byte_order_mark", () -> read(200, utf8("\ufeff" + HANDED_ON)));
         refused("not_json", () -> read(200, Bytes.concat(large("\"status\":\"running\""), new byte[1])));
         byte[] status = large("\"status\":1");

@@ -120,6 +120,14 @@ class ProductionCheckerTest {
     }
 
     @Test
+    void aKeySetIsTakenUpToItsLimit() throws Exception {
+        answers.put(GOOGLE, Vectors.filled(json(holder.keySet()), 256 * 1024));
+        assertThat(check().choice().epoch().id).isEqualTo(holder.id);
+        answers.put(GOOGLE, Vectors.filled(json(holder.keySet()), 256 * 1024 + 1));
+        refusedAt(2, "attestation_keys_unavailable", "over 256 KiB", this::check);
+    }
+
+    @Test
     void aHostThatFailsEitherFileSuppliesNoPair() throws Exception {
         byte[] list = newer();
         for (String missing : List.of(LIST_PATH, BUNDLE_PATH)) {

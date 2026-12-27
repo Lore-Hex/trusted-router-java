@@ -71,6 +71,17 @@ def parts(mutations):
         yield task, part
 
 
+def unchanged(work, mutations, log):
+    """What goes wrong when the named tests run on the sources as they are, or None."""
+    for task, tests in parts(mutations):
+        if run(work, tests, log, task, seconds=900):
+            return f'baseline failed; see {log}'
+        missing = [test for test in tests if not passed_test(work, test)]
+        if missing:
+            return f'no such test, or it did not run here: {", ".join(missing)}'
+    return None
+
+
 def side_by_side(args, number, of):
     """Runs this script once for each job, on that job's part of the mutations, in a copy of its own."""
     command = [sys.executable, str(Path(__file__).resolve())] + (['--group', args.group] if args.group else [])
@@ -120,15 +131,10 @@ def main():
             if count != 1:
                 print(f"STALE {item['id']}: expected exactly one before pattern, found {count}", flush=True)
                 return 1
-        for task, tests in parts(mutations):
-            baseline = run(work, tests, output / 'baseline.log', task, seconds=900)
-            if baseline:
-                print(f'ERROR: baseline failed; see {output / "baseline.log"}', flush=True)
-                return 1
-            missing = [test for test in tests if not passed_test(work, test)]
-            if missing:
-                print(f'ERROR: no such test, or it did not run here: {", ".join(missing)}', flush=True)
-                return 1
+        wrong = unchanged(work, mutations, output / 'baseline.log')
+        if wrong:
+            print(f'ERROR: {wrong}', flush=True)
+            return 1
         for item in mutations:
             path = work / item['file']
             original = path.read_bytes()
@@ -150,8 +156,13 @@ def main():
             results.append({'id': item['id'], 'test': item['test'], 'status': status, 'seconds': round(elapsed, 3)})
             print(f'{status} {item["id"]}: {elapsed:.2f}s', flush=True)
             success &= status == 'KILLED'
+        # A test that fails by itself, as one does when a file that it reads is gone, notices any change.
+        wrong = unchanged(work, mutations, output / 'restored.log')
+        if wrong:
+            print(f'ERROR: with the sources restored after the last mutation: {wrong}', flush=True)
+            success = False
     elapsed = time.monotonic() - start
-    (output / 'results.json').write_text(json.dumps({'seconds': round(elapsed, 3), 'results': results}, indent=2) + '\n')
+    (output / 'results.json').write_text(json.dumps({'seconds': round(elapsed, 3), 'passes_again': not wrong, 'results': results}, indent=2) + '\n')
     print(f'Mutation wall time: {elapsed:.2f}s; {sum(r["status"] == "KILLED" for r in results)}/{len(results)} killed.', flush=True)
     if elapsed > 300 and of == 1:
         print('Wall time exceeded five minutes; see audit notes before expanding the mutation set.', flush=True)

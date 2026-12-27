@@ -539,6 +539,19 @@ class CreateTest {
     }
 
     @Test
+    void theNamesOfANewBatchHaveTheirLimits() throws Exception {
+        String endpoint = "/" + "e".repeat(255);
+        String model = "m".repeat(1024);
+        nothingMade(SealedFormatException.class, "invalid_value", "endpoint is longer than 256 bytes",
+                world.orders().endpoint(endpoint + "e"));
+        nothingMade(SealedFormatException.class, "invalid_value", "model is longer than 1024 bytes",
+                world.orders().model(model + "m"));
+        world.create(world.orders().endpoint(endpoint).model(model));
+        assertThat(world.held().view.parsed.endpoint).isEqualTo(endpoint);
+        assertThat(world.held().view.parsed.model).isEqualTo(model);
+    }
+
+    @Test
     void aBatchBelongsToTheKeyThatSendsIt() {
         for (String missing : new String[] {null, ""}) {
             gateway.apiKey = missing;

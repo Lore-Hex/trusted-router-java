@@ -42,9 +42,10 @@ class SealingStepsTest {
     }
 
     @Test
-    void anAnswerMustBeOneSmallJsonObject() {
+    void anAnswerMustBeOneSmallJsonObject() throws Exception {
         String text = Vectors.string(holder.answer());
-        answerRefused("over 1 MiB", "invalid_envelope", Vectors.utf8(text + " ".repeat(1024 * 1024)));
+        SealingAnswer.parse(Vectors.filled(holder.answer(), 1024 * 1024));
+        answerRefused("over 1 MiB", "invalid_envelope", Vectors.filled(holder.answer(), 1024 * 1024 + 1));
         answerRefused("not JSON", "invalid_envelope", Vectors.utf8("no"));
         answerRefused("a list", "invalid_envelope", Vectors.utf8("[]"));
         answerRefused("not UTF-8", "invalid_envelope",
@@ -108,6 +109,7 @@ class SealingStepsTest {
         String[] parts = token.split("\\.");
         tokenRefused("a letter outside ASCII", "invalid_token", token + "\u00e9");
         tokenRefused("a token over 64 KiB", "token_too_large", "a".repeat(65_537));
+        tokenRefused("one segment of 64 KiB", "invalid_token", "a".repeat(65_536));
         tokenRefused("two segments", "invalid_token", parts[0] + "." + parts[1]);
         tokenRefused("an empty segment", "invalid_token", parts[0] + "." + parts[1] + ".");
         tokenRefused("four segments", "invalid_token", token + ".x");
@@ -136,11 +138,12 @@ class SealingStepsTest {
         keysRefused("no modulus", "invalid_jwk", entry(v -> v.remove("n")));
         keysRefused("a modulus that is not base64url", "invalid_jwk",
                 entry(v -> v.addProperty("n", v.get("n").getAsString() + "=")));
-        keysRefused("over 16384 bits", "invalid_jwk", entry(v -> {
-            byte[] modulus = new byte[2049];
-            Arrays.fill(modulus, (byte) -1);
-            v.addProperty("n", Holder.base64Url(modulus));
-        }));
+        byte[] wide = new byte[2049];
+        Arrays.fill(wide, (byte) 1);
+        keysRefused("16385 bits", "invalid_jwk", entry(v -> v.addProperty("n", Holder.base64Url(wide))));
+        wide[0] = 0;
+        wide[1] = -1;
+        keysRefused("16384 bits", "invalid_signature", entry(v -> v.addProperty("n", Holder.base64Url(wide))));
         keysRefused("no RSA", "invalid_signature", entry(v -> v.addProperty("kty", "EC")));
         keysRefused("no exponent", "invalid_signature", entry(v -> v.remove("e")));
         keysRefused("an exponent of two", "invalid_signature", entry(v -> v.addProperty("e", "Ag")));
@@ -301,8 +304,10 @@ class SealingStepsTest {
     }
 
     @Test
-    void aDocumentIsInItsForm() {
+    void aDocumentIsInItsForm() throws Exception {
         documentRefused("not JSON", Vectors.utf8("no"));
+        assertThat(EpochDocument.parse(Vectors.filled(document, 1024 * 1024)).epochs).hasSize(1);
+        documentRefused("over 1 MiB", Vectors.filled(document, 1024 * 1024 + 1));
         respelled("a member twice, deep inside", v -> v.replace("\"alg\":\"Ed25519\"", "\"alg\":\"Ed25519\",\"alg\":\"Ed25519\""));
         documentRefused("another version", v -> v.addProperty("v", 2));
         respelled("a version spelled as a fraction", v -> v.replace("\"v\":1,", "\"v\":1.0,"));
@@ -368,8 +373,9 @@ class SealingStepsTest {
 
     @Test
     void aCustodyListIsInItsForm() throws Exception {
-        refusedAt(4, "invalid_custody_list", "over 16 KiB", () -> CustodyList.parse(
-                Vectors.utf8(Vectors.string(holder.list()) + " ".repeat(16 * 1024))));
+        CustodyList.parse(Vectors.filled(holder.list(), 16 * 1024));
+        refusedAt(4, "invalid_custody_list", "over 16 KiB",
+                () -> CustodyList.parse(Vectors.filled(holder.list(), 16 * 1024 + 1)));
         listRefused("another member", v -> v.addProperty("note", 1));
         listRefused("a missing member", v -> v.remove("plane"));
         listRefused("another schema", v -> v.addProperty("schema", "tr.custody-accepted/2"));

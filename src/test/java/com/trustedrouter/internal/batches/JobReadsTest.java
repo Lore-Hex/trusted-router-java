@@ -1227,6 +1227,22 @@ class JobReadsTest {
         assertThat(check.getReplaced().getEvidence()).isEqualTo("receipt");
     }
 
+    /** The state in the error is the one that the read left, by the one answer in it that is genuine. */
+    @Test
+    void anErrorOfTheJobsOwnReadTellsWhatThatReadProved() throws Exception {
+        World.Given given = replacing(null, false);
+        JsonArray genuine = new JsonArray();
+        genuine.add(gateway.answersOf(given.batch()).get(1));
+        answersWith(finished(given.batch(), gateway.summaryOf(given.batch(), other, Holder.AS_IT_IS), genuine));
+        SealedCheckException check = (SealedCheckException) refused("summary_signature", "was accepted after all, by something "
+                + "its epoch signed; its job file is " + world.file() + ". This job's own state is still accepted.", "",
+                () -> given.job().refresh());
+        assertThat(check.getCheck()).isEqualTo(1);
+        assertThat(told(check.getReplaced())).isEqualTo("true true receipt");
+        assertThat(world.stored(SECOND).get("state").getAsString()).isEqualTo("accepted");
+        assertThat(world.stored(SECOND).has("receipt")).isFalse();
+    }
+
     /** Nobody has looked at it. That is told, and it is not said that nothing was found. */
     @Test
     void anAnswerAboutTheReplacedBatchThatIsTooLargeIsToldAsThat() throws Exception {

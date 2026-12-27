@@ -5661,7 +5661,7 @@
     "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
     "before": "StrictJson.MAX_MEMORY / 4);",
     "after": "StrictJson.MAX_MEMORY / 2);",
-    "test": "com.trustedrouter.internal.batches.SmallHeapTest.theLargestReadsFitWithTheUsualCollector",
+    "test": "com.trustedrouter.internal.batches.MachineTest.aJobFileMayTakeASixteenthOfTheHeap",
     "group": "batches"
   },
   {
@@ -5966,6 +5966,70 @@
     "before": "if (length + out.length() > limit)",
     "after": "if (out.length() > limit)",
     "test": "com.trustedrouter.internal.batches.StrictJsonTest.whatIsTooLongIsNotWrittenToItsEnd",
+    "group": "batches"
+  },
+  {
+    "id": "job-reader-proof-in-the-error",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobReader.java",
+    "before": "                own.job = acceptProven(place, own.job, document);\n",
+    "after": "                acceptProven(place, own.job, document);\n",
+    "test": "com.trustedrouter.internal.batches.JobReadsTest.anErrorOfTheJobsOwnReadTellsWhatThatReadProved",
+    "group": "batches"
+  },
+  {
+    "id": "job-file-quarter-of-the-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/JobFile.java",
+    "before": "StrictJson.MAX_MEMORY / 4);",
+    "after": "StrictJson.MAX_MEMORY);",
+    "test": "com.trustedrouter.internal.batches.SmallHeapTest.theLargestReadsFitWithTheUsualCollector",
+    "group": "batches"
+  },
+  {
+    "id": "machine-job-file-limits",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Machine.java",
+    "before": "return JobFile.Limits.OPENED;",
+    "after": "return JobFile.Limits.NONE;",
+    "test": "com.trustedrouter.internal.batches.MachineTest.aJobFileMayTakeASixteenthOfTheHeap",
+    "group": "batches"
+  },
+  {
+    "id": "machine-body-memory",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Machine.java",
+    "before": "return StrictJson.MAX_MEMORY;",
+    "after": "return Long.MAX_VALUE;",
+    "test": "com.trustedrouter.internal.batches.MachineTest.aJobFileMayTakeASixteenthOfTheHeap",
+    "group": "batches"
+  },
+  {
+    "id": "machine-date",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Machine.java",
+    "before": "return Instant.now().getEpochSecond();",
+    "after": "return Instant.now().toEpochMilli();",
+    "test": "com.trustedrouter.internal.batches.MachineTest.itsDatesAreInSecondsAndItsPausesInMilliseconds",
+    "group": "batches"
+  },
+  {
+    "id": "machine-elapsed",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Machine.java",
+    "before": "TimeUnit.NANOSECONDS.toMillis(System.nanoTime())",
+    "after": "TimeUnit.NANOSECONDS.toSeconds(System.nanoTime())",
+    "test": "com.trustedrouter.internal.batches.MachineTest.itsDatesAreInSecondsAndItsPausesInMilliseconds",
+    "group": "batches"
+  },
+  {
+    "id": "machine-pause",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Machine.java",
+    "before": "        SingleSender.pause(millis);\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.MachineTest.itsDatesAreInSecondsAndItsPausesInMilliseconds",
+    "group": "batches"
+  },
+  {
+    "id": "machine-ended",
+    "file": "src/main/java/com/trustedrouter/internal/batches/Machine.java",
+    "before": "        SingleSender.requireRunning();\n",
+    "after": "",
+    "test": "com.trustedrouter.internal.batches.MachineTest.aCallThatWasEndedDoesNotGoOn",
     "group": "batches"
   }
 ]

@@ -94,7 +94,7 @@ class JobFileTest {
 
     @Test
     void theBodyIsABareNameBesideTheJobFile() {
-        for (String name : List.of("", ".", "..", "../orders.sealed.body", "a\\b", "a\0b", "/etc/x")) {
+        for (String name : List.of("", ".", "..", "../orders.sealed.body", "a\\b", "\\b", "a\0b", "\0b", "/etc/x")) {
             refusedFor(SEALED, "bare file name", d -> d.addProperty("body", name));
         }
     }

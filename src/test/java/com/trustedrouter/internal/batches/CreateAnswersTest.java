@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.trustedrouter.batches.BatchRequest;
 import com.trustedrouter.batches.Batches.ExternalResultKey;
 import com.trustedrouter.batches.NewSealedBatch;
 import com.trustedrouter.batches.SealedBatchJob;
@@ -252,6 +253,24 @@ class CreateAnswersTest {
 
     private void refusesOnce() {
         gateway.createAnswers.add((body, view) -> gateway.refusal(body, Holder.AS_IT_IS));
+    }
+
+    /** Its file is read again as well when the body has as many bytes as a create can have. */
+    @Test
+    void theLargestBodyCanBeSentAgain() throws Exception {
+        BatchRequest none = BatchRequest.of("a", Vectors.parse("{\"text\":\"\"}"));
+        world.create(world.orders().requests(List.of(none)));
+        // The base64 of a request grows by four bytes at a time, and the name of the model by one.
+        int left = CreateBody.MAX_BYTES - world.sent(0).length;
+        BatchRequest most = BatchRequest.of("a", Vectors.parse("{\"text\":\"" + "x".repeat(left / 4 * 3) + "\"}"));
+        anotherWorld(1);
+        refusesOnce();
+        gateway.readAnswers.add(always(refuse(404, "not_found")));
+        createEnded(world, Outcome.REFUSED, "sealing_key_expired", 409, "",
+                () -> world.create(world.orders().model(World.MODEL + "x".repeat(left % 4)).requests(List.of(most))));
+        assertThat(world.sent(0)).hasSize(CreateBody.MAX_BYTES);
+        assertThat(world.again().getState()).isEqualTo(SealedBatchState.ACCEPTED);
+        sameBytes(2);
     }
 
     @Test
@@ -541,6 +560,16 @@ class CreateAnswersTest {
         assertThat(error.getParam()).isNull();
         assertThat(gateway.asked).containsExactly(KEY, CREATE);
         stays("sealed");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"400, sealed_request_invalid, 16438, too_large", "409, batch_id_conflict, 4096, conflict",
+            "401, invalid_api_key, 65536, 401"})
+    void aRefusalIsReadForItsCodeUpToItsLimit(int status, String code, int most, String withoutIt) throws Exception {
+        byte[] answer = Holder.json(error(code));
+        assertThat(CreateAnswer.of(Reply.answer(status, null, Vectors.filled(answer, most)), null).reason()).isEqualTo(code);
+        assertThat(CreateAnswer.of(Reply.answer(status, null, Vectors.filled(answer, most + 1)), null).reason())
+                .isEqualTo(withoutIt);
     }
 
     @Test
