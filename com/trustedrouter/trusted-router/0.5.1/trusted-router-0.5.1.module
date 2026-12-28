@@ -1,0 +1,112 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "com.trustedrouter",
+    "module": "trusted-router",
+    "version": "0.5.1",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.4.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "com.squareup.okhttp3",
+          "module": "okhttp",
+          "version": {
+            "requires": "5.3.0"
+          }
+        },
+        {
+          "group": "com.google.code.gson",
+          "module": "gson",
+          "version": {
+            "requires": "2.13.2"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "trusted-router-0.5.1.jar",
+          "url": "trusted-router-0.5.1.jar",
+          "size": 566323,
+          "sha512": "7805c39deeba89d7db6cc450f7ac26c54c5add51fdec8b86fee7796ddb70df4abf4af774306235e25319ad90ccb2a4634cf54ccf0b2c4ccbdece8aa7916c1c5e",
+          "sha256": "4e6e95dde0a1fd21b7a5d5418d9b678133d94893cc2d9bdcf184a1f9a7d46ffc",
+          "sha1": "86786c1f66645d1709d528e4b4cd9195204204cd",
+          "md5": "ef1984502f922e7808ce0464638da8bb"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "com.squareup.okhttp3",
+          "module": "okhttp",
+          "version": {
+            "requires": "5.3.0"
+          }
+        },
+        {
+          "group": "com.google.code.gson",
+          "module": "gson",
+          "version": {
+            "requires": "2.13.2"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "trusted-router-0.5.1.jar",
+          "url": "trusted-router-0.5.1.jar",
+          "size": 566323,
+          "sha512": "7805c39deeba89d7db6cc450f7ac26c54c5add51fdec8b86fee7796ddb70df4abf4af774306235e25319ad90ccb2a4634cf54ccf0b2c4ccbdece8aa7916c1c5e",
+          "sha256": "4e6e95dde0a1fd21b7a5d5418d9b678133d94893cc2d9bdcf184a1f9a7d46ffc",
+          "sha1": "86786c1f66645d1709d528e4b4cd9195204204cd",
+          "md5": "ef1984502f922e7808ce0464638da8bb"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "trusted-router-0.5.1-sources.jar",
+          "url": "trusted-router-0.5.1-sources.jar",
+          "size": 340117,
+          "sha512": "dcfdbe85f24fa093f9af3c2d1eb131e85f16661854ce94a56ae40e46e69993c47fc8ad6dff5c2b1b28eee7a30e914c1b0d3fdec722e5b52579ee7268565365e9",
+          "sha256": "2631c33aad7766d9b3671a761468ce11f97768cbce455056dca2f7550b77fc1e",
+          "sha1": "7e35da9e1db0122d92061386e9fdc04e40a3e881",
+          "md5": "16af6acfadc3a60d7df95b75c6fce732"
+        }
+      ]
+    }
+  ]
+}
