@@ -260,9 +260,9 @@ mavenPublishing {
     }
 }
 
-// Signing is required only when release credentials are configured (release.yml supplies
-// signingInMemoryKey); local and CI consumer checks publish unsigned to Maven Local, so a
-// plain `gradlew check` works for every contributor. -PlocalPublication forces the same.
+// Signing is required only with a signing key (signingInMemoryKey), which Maven Central would
+// need. Our own releases, and local and CI checks, publish unsigned, so a plain `gradlew check`
+// works for every contributor. -PlocalPublication forces the same.
 extensions.configure<SigningExtension> {
     isRequired = providers.gradleProperty("signingInMemoryKey").isPresent &&
         !providers.gradleProperty("localPublication").isPresent

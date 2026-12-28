@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from add_release import check, files, main
 
@@ -28,10 +28,12 @@ def summed(name, content):
     }
 
 
-def jar(text):
+def jar(suffix, text, name='com/trustedrouter/TrustedRouterClient'):
     out = io.BytesIO()
+    kind = {'.jar': '.class', '-sources.jar': '.java', '-javadoc.jar': '.html'}[suffix]
     with ZipFile(out, 'w') as archive:
-        archive.writestr('com/trustedrouter/File', text)
+        # A fixed time, so that the same text always gives the same bytes.
+        archive.writestr(ZipInfo(name + kind, (2026, 1, 1, 0, 0, 0)), text)
     return out.getvalue()
 
 
@@ -52,7 +54,8 @@ def repository(*versions):
     for version in versions:
         module = {'component': {'group': 'com.trustedrouter', 'module': 'trusted-router', 'version': version}}
         for suffix in SUFFIXES:
-            content = {'.pom': pom(version), '.module': json.dumps(module).encode()}.get(suffix, jar(version + suffix))
+            content = {'.pom': pom(version), '.module': json.dumps(module).encode()}.get(suffix)
+            content = content or jar(suffix, version)
             found |= summed(f'{PACKAGE}/{version}/trusted-router-{version}{suffix}', content)
     return found
 
@@ -86,18 +89,34 @@ class AddReleaseTests(unittest.TestCase):
     def test_only_a_plain_version_is_accepted(self):
         for version in ('0.2.0/x', '../0.2.0', '0.2', '0.2.0-SNAPSHOT', ''):
             with self.subTest(version=version):
-                self.refuses('Not a version', self.new, version=version)
+                self.refuses('Not a version', repository('0.1.0', version), version=version)
+        self.refuses("Expected 0.3.0 after ['0.1.0'], not ['0.1.0', '0.2.0']", self.new, version='0.3.0')
 
     def test_a_published_file_cannot_change_or_go(self):
         name = f'{PACKAGE}/0.1.0/trusted-router-0.1.0.jar'
-        self.refuses(f'would change or go: {name}', self.new | summed(name, jar('other')))
+        self.refuses(f'would change or go: {name}', self.new | summed(name, jar('.jar', 'other')))
         self.refuses('would change or go', repository('0.2.0'))
 
     def test_files_beyond_the_version_are_refused(self):
-        self.refuses('Not the expected files', self.new | {'com/other/x.jar': b''})
+        self.refuses('Not the files of', self.new | {'com/other/x.jar': b''})
         for name in (self.stem + '.pom', self.stem + '.jar.sha512'):
             with self.subTest(name=name):
-                self.refuses('Not the expected files', {key: self.new[key] for key in self.new if key != name})
+                self.refuses('Not the files of', {key: self.new[key] for key in self.new if key != name})
+
+    def test_what_is_published_must_be_complete_too(self):
+        name = f'{PACKAGE}/0.1.0/trusted-router-0.1.0'
+        for case, reason, published in (
+                ('one file only', 'Not the files of', summed(METADATA, listing('0.1.0')) | {name + '.jar': b'x'}),
+                ('an extra file', 'Not the files of', self.old | {f'{PACKAGE}/0.1.0/extra.txt': b'x'}),
+                ('no list', 'list of versions is missing', {name + '.jar': b'x'}),
+                ('an unlisted version', 'Not the files of', self.new | summed(METADATA, listing('0.1.0'))),
+                ('a listed version without files', 'Not the files of',
+                 self.old | summed(METADATA, listing('0.0.9', '0.1.0'))),
+                ('a listed version twice', 'Not the files of',
+                 self.old | summed(METADATA, listing('0.1.0', '0.1.0'))),
+                ('a wrong jar', 'Not a jar', self.old | summed(name + '.jar', b'x'))):
+            with self.subTest(case=case):
+                self.refuses(reason, self.new, published=published)
 
     def test_every_kind_of_checksum_is_checked(self):
         for name in (self.stem + '.jar', METADATA):
@@ -106,11 +125,14 @@ class AddReleaseTests(unittest.TestCase):
                     self.refuses(f'Wrong checksum: {name}.{kind}', self.new | {f'{name}.{kind}': b'0'})
 
     def test_unusable_files_are_refused_even_with_right_checksums(self):
-        empty = io.BytesIO()
-        ZipFile(empty, 'w').close()
+        folder = io.BytesIO()
+        with ZipFile(folder, 'w') as archive:
+            archive.writestr('com/trustedrouter/', b'')
         for suffix in ('.jar', '-sources.jar', '-javadoc.jar'):
-            for content in (b'', empty.getvalue()):
-                with self.subTest(suffix=suffix, size=len(content)):
+            for case, content in (('no zip', b''), ('a folder only', folder.getvalue()),
+                                  ('an empty file', jar(suffix, '')),
+                                  ('another file', jar(suffix, 'x', name='com/trustedrouter/Other'))):
+                with self.subTest(suffix=suffix, case=case):
                     self.refuses('Not a jar', self.new | summed(self.stem + suffix, content))
         for suffix in ('.pom', '.module'):
             with self.subTest(suffix=suffix):
@@ -120,18 +142,22 @@ class AddReleaseTests(unittest.TestCase):
 
     def test_the_list_of_versions_must_be_right(self):
         for case, content in {
-            'an older version is gone': listing('0.2.0'),
             'another release': listing('0.1.0', '0.2.0', release='0.1.0'),
             'another root': listing('0.1.0', '0.2.0', root='other'),
             'another artifact': listing('0.1.0', '0.2.0', artifact='other'),
         }.items():
             with self.subTest(case=case):
                 self.refuses('Wrong list of versions', self.new | summed(METADATA, content))
+        self.refuses('Expected 0.2.0 after', self.new | summed(METADATA, listing('0.2.0', '0.1.0')))
 
-    def test_the_published_list_must_fit_the_published_files(self):
-        without = {name: content for name, content in self.old.items() if not name.startswith(METADATA)}
-        self.refuses('list of versions is missing', self.new, published=without)
-        self.refuses('does not match', self.new, published=self.old | summed(METADATA, listing('0.0.9', '0.1.0')))
+    def test_the_program_checks_what_is_published(self):
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()) as printed:
+            write(Path(temporary), self.new)
+            main(['--site', temporary])
+            self.assertIn("['0.1.0', '0.2.0']", printed.getvalue())
+            (Path(temporary) / PACKAGE / 'extra').write_bytes(b'')
+            with self.assertRaises(SystemExit):
+                main(['--site', temporary])
 
     def test_the_program_copies_the_new_version(self):
         with tempfile.TemporaryDirectory() as temporary:

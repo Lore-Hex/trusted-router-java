@@ -18,19 +18,20 @@ attestation names the commit of `main` that ran the workflow, and the log names 
 
 ## Release procedure
 
-1. Update `TrustedRouter.VERSION`, `CHANGELOG.md`, README dependency examples, the default
-   `VERSION_NAME`, and the version in `scripts/extract_examples.py`, `scripts/consumer_check.py` and
-   `scripts/consumer_mutation_check.py` together.
+1. Update together: `TrustedRouter.VERSION`, `CHANGELOG.md`, the install lines and the download and
+   attestation commands in the README, the default `VERSION_NAME`, and the version in
+   `scripts/extract_examples.py`, `scripts/consumer_check.py` and `scripts/consumer_mutation_check.py`.
 2. Run `./gradlew clean check javadoc generatePomFileForMavenPublication`.
 3. Inspect the generated POM and release diff.
-4. Create and push an annotated tag such as `v0.1.0` from a green `main` commit.
+4. Create and push an annotated tag such as `v0.5.2` from a green `main` commit.
 5. Confirm that the release workflow succeeds. It compares the public jar with the one it built.
 6. Resolve `com.trustedrouter:trusted-router:<version>` from clean Java and Android samples before
    announcing the release.
 
 A published version never changes. `scripts/add_release.py` stops a release that would touch the files of
 an older one, and `scripts/unchanged_files.sh` stops every release and deployment if a commit on the
-branch ever changed or removed one.
+branch ever changed or removed one. A deployment also needs every version to be complete and every jar and
+description to have the release workflow's attestation, so nothing else on the branch reaches the site.
 
 If the site did not deploy, use "Re-run failed jobs" on the workflow run. If a tag from v0.5.1 on was never
 published, run the workflow by hand from `main` with that tag.

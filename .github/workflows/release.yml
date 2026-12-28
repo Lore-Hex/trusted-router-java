@@ -63,7 +63,8 @@ jobs:
         run: tools/scripts/unchanged_files.sh site
       - name: Refuse a version that is already published or not the SDK's own
         run: |
-          grep -qF "VERSION = \"${RELEASE_TAG#v}\"" source/src/main/java/com/trustedrouter/TrustedRouter.java \
+          grep -qxF "    public static final String VERSION = \"${RELEASE_TAG#v}\";" \
+            source/src/main/java/com/trustedrouter/TrustedRouter.java \
             || { echo "TrustedRouter.VERSION is not ${RELEASE_TAG#v}"; exit 1; }
           if [ -e "site/com/trustedrouter/trusted-router/${RELEASE_TAG#v}" ]; then
             echo "${RELEASE_TAG#v} is already published. A published version never changes: release a new one."
@@ -152,6 +153,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      attestations: read
       pages: write
       id-token: write
     environment:
@@ -172,6 +174,15 @@ jobs:
           persist-credentials: false
       - name: Refuse files that were changed after they were published
         run: tools/scripts/unchanged_files.sh site
+      - name: Accept only complete versions that this workflow published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/scripts/add_release.py --site site
+          for file in site/com/trustedrouter/trusted-router/*/*.{jar,pom,module}; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
       - name: Add the front page
         run: cp tools/maven-repository/index.html site/index.html
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
