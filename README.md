@@ -27,30 +27,47 @@ silently falls back to the control plane.
 
 ## Install
 
-**Publication status:** v0.5.1 is a
-[source release](https://github.com/Lore-Hex/trusted-router-java/releases/tag/v0.5.1).
-It is not yet available from Maven Central. Publication is blocked on the repository's
-Maven Central credentials and signing key. Until those are configured, install the tagged
-source into your local Maven repository. The build needs JDK 17 and `python3`:
-
-```sh
-git clone --branch v0.5.1 --depth 1 https://github.com/Lore-Hex/trusted-router-java.git
-cd trusted-router-java
-./gradlew publishToMavenLocal -PlocalPublication
-```
-
-The dependency coordinates below work with that local installation. Gradle consumers must
-include `mavenLocal()` in their repositories.
+The SDK is in our own Maven repository, `https://maven.trustedrouter.com`. It is not on Maven Central,
+so add the repository to your build as well as the dependency.
 
 Gradle:
 
 ```kotlin
+repositories {
+    mavenCentral()
+    maven("https://maven.trustedrouter.com") {
+        content { includeGroup("com.trustedrouter") }
+    }
+}
+
 dependencies {
     implementation("com.trustedrouter:trusted-router:0.5.1")
 }
 ```
 
+An Android project lists its repositories in `settings.gradle.kts` instead. Add the entry there, and only
+the dependency to your module's `build.gradle.kts`:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://maven.trustedrouter.com") {
+            content { includeGroup("com.trustedrouter") }
+        }
+    }
+}
+```
+
 Maven:
+
+```xml
+<repository>
+  <id>trustedrouter</id>
+  <url>https://maven.trustedrouter.com</url>
+</repository>
+```
 
 ```xml
 <dependency>
@@ -59,6 +76,31 @@ Maven:
   <version>0.5.1</version>
 </dependency>
 ```
+
+```xml
+<dependency>
+  <groupId>com.squareup.okhttp3</groupId>
+  <artifactId>okhttp-jvm</artifactId>
+  <version>5.3.0</version>
+</dependency>
+```
+
+The first goes in `<repositories>` of your `pom.xml`, the other two in `<dependencies>`. Gradle finds
+OkHttp's JVM classes by itself; Maven does not, and without the last entry it fails with
+`NoClassDefFoundError: okhttp3/...` when your program starts.
+
+A published version never changes. To check that this repository's release workflow made a jar, download
+it and use the GitHub CLI:
+
+```sh
+curl -fO https://maven.trustedrouter.com/com/trustedrouter/trusted-router/0.5.1/trusted-router-0.5.1.jar
+gh attestation verify trusted-router-0.5.1.jar --repo Lore-Hex/trusted-router-java \
+  --signer-workflow Lore-Hex/trusted-router-java/.github/workflows/release.yml
+```
+
+To build and install it from source instead (JDK 17 and `python3`), run
+`./gradlew publishToMavenLocal -PlocalPublication` in a checkout of the version's tag, and add
+`mavenLocal()` to your repositories.
 
 Generate the API reference locally with `./gradlew javadoc -PlocalPublication`.
 The publication includes source and Javadoc JARs for IDE navigation and hover documentation.
@@ -947,7 +989,7 @@ all Java and Kotlin examples against the built JAR, extracts README/docs code fe
 checks Javadocs with full doclint and zero warnings, and enforces the starting coverage floor.
 `check` also publishes to Maven Local, asserts all publication file lists and metadata,
 and runs a temporary Gradle consumer against a loopback fake server.
-`-PlocalPublication` allows unsigned local verification; release publication still requires signing.
+`-PlocalPublication` builds without a signing key, as our releases do.
 
 The credential-free production trust smoke verifies public status, release metadata, and a fresh
 gateway attestation:
@@ -960,8 +1002,8 @@ gateway attestation:
 non-streaming, when `TRUSTEDROUTER_API_KEY` is set. These live smokes are separate from deterministic
 CI tests.
 
-See [PARITY.md](PARITY.md) for endpoint coverage and [RELEASING.md](RELEASING.md) for Maven Central
-release setup.
+See [PARITY.md](PARITY.md) for endpoint coverage and [RELEASING.md](RELEASING.md) for how
+releases are published.
 
 ## License
 

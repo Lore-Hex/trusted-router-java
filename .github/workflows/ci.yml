@@ -84,7 +84,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
+      - name: Test the check of a new release
+        run: python3 scripts/add_release_test.py
       - name: Validate publication metadata
         run: ./gradlew consumerCheck -PlocalPublication
+      - name: Publish into a local copy of the Maven repository
+        env:
+          SITE_REPOSITORY: ${{ runner.temp }}/site
+        run: >-
+          ./gradlew -I scripts/site-repository.init.gradle.kts
+          publishMavenPublicationToSiteRepository -PlocalPublication -PVERSION_NAME=0.0.1
+      - name: Accept it as a first release
+        run: |
+          mkdir "$RUNNER_TEMP/published"
+          python3 scripts/add_release.py --site "$RUNNER_TEMP/published" --built "$RUNNER_TEMP/site" --version 0.0.1
+      - name: Install from it with Maven, as the README says
+        run: python3 scripts/install_check.py maven --site "$RUNNER_TEMP/published" --version 0.0.1
+      - name: Install from it with Gradle, as the README says
+        run: python3 scripts/install_check.py gradle --site "$RUNNER_TEMP/published" --version 0.0.1
       - name: Consumer negative controls
         run: python3 scripts/consumer_mutation_check.py

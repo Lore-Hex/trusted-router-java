@@ -234,7 +234,7 @@ mavenPublishing {
         inceptionYear.set("2026")
         properties.putAll(mapOf(
             "maven.compiler.release" to "17",
-            "documentation.url" to "https://javadoc.io/doc/com.trustedrouter/trusted-router",
+            "documentation.url" to "https://github.com/Lore-Hex/trusted-router-java#readme",
             "keywords" to "trustedrouter,ai,llm,java,kotlin,android,sdk"
         ))
         url.set("https://trustedrouter.com")
@@ -260,9 +260,9 @@ mavenPublishing {
     }
 }
 
-// Signing is required only when release credentials are configured (release.yml supplies
-// signingInMemoryKey); local and CI consumer checks publish unsigned to Maven Local, so a
-// plain `gradlew check` works for every contributor. -PlocalPublication forces the same.
+// Signing is required only with a signing key (signingInMemoryKey), which Maven Central would
+// need. Our own releases, and local and CI checks, publish unsigned, so a plain `gradlew check`
+// works for every contributor. -PlocalPublication forces the same.
 extensions.configure<SigningExtension> {
     isRequired = providers.gradleProperty("signingInMemoryKey").isPresent &&
         !providers.gradleProperty("localPublication").isPresent

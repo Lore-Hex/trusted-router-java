@@ -1,18 +1,75 @@
 name: Release
 
+# Publishes a version tag to the Maven repository at https://maven.trustedrouter.com.
+# The branch maven-repository holds the repository's files, and GitHub Pages serves them.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A version tag from v0.5.1 on that is not published yet
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+  # Every pushed version waits its turn; the default keeps only the newest one waiting.
+  queue: max
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
-  maven-central:
+  build:
     runs-on: ubuntu-latest
-    environment: maven-central
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Derive version
+        id: version
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version tag: $RELEASE_TAG"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Run this from main: GitHub Pages accepts no other branch."
+            exit 1
+          fi
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "ORG_GRADLE_PROJECT_VERSION_NAME=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+      - name: Check out this workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pushed tag is built from the commit that was pushed, even if the tag moves meanwhile.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          path: source
+          persist-credentials: false
+      - name: Check out the repository's files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/maven-repository
+          path: site
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse files that were changed after they were published
+        run: tools/scripts/unchanged_files.sh site
+      - name: Refuse a version that is already published or not the SDK's own
+        run: |
+          grep -qxF "    public static final String VERSION = \"${RELEASE_TAG#v}\";" \
+            source/src/main/java/com/trustedrouter/TrustedRouter.java \
+            || { echo "TrustedRouter.VERSION is not ${RELEASE_TAG#v}"; exit 1; }
+          if [ -e "site/com/trustedrouter/trusted-router/${RELEASE_TAG#v}" ]; then
+            echo "${RELEASE_TAG#v} is already published. A published version never changes: release a new one."
+            exit 1
+          fi
       - uses: gradle/actions/wrapper-validation@v4
       - uses: actions/setup-java@v4
         with:
@@ -22,24 +79,96 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - name: Derive version
-        shell: bash
-        run: echo "ORG_GRADLE_PROJECT_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - name: Verify
+        working-directory: source
         run: ./gradlew clean check javadoc -PlocalPublication
       - name: Boundary mutation gate
+        working-directory: source
         run: python3 scripts/mutation_check.py --group boundary
-      - name: Publish and release
-        run: ./gradlew publishAndReleaseToMavenCentral --no-configuration-cache
+      - name: Add the version to the repository's files
+        working-directory: source
         env:
-          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
-          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
-          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SITE_REPOSITORY: ${{ github.workspace }}/site
+        run: >-
+          ./gradlew -I ../tools/scripts/site-repository.init.gradle.kts
+          publishMavenPublicationToSiteRepository -PlocalPublication
+      - name: Compare them with the files that were verified
+        run: |
+          version="${RELEASE_TAG#v}"
+          package="com/trustedrouter/trusted-router/$version/trusted-router-$version"
+          for suffix in .jar -sources.jar -javadoc.jar .pom .module; do
+            cmp "$HOME/.m2/repository/$package$suffix" "site/$package$suffix"
+          done
+          test -z "$(find site/com -type l)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maven-files
+          path: site/com
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs none of the build's code, because its token can write to this repository.
+  record:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/maven-repository
+          path: site
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maven-files
+          path: built/com
+      - name: Refuse a list of versions that this workflow did not write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          list=site/com/trustedrouter/trusted-router/maven-metadata.xml
+          if [ -e site/com ]; then
+            gh attestation verify "$list" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          fi
+      - name: Accept one new version and nothing else
+        run: python3 tools/scripts/add_release.py --site site --built built --version "$VERSION"
+      - name: Attest where the files were built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            site/com/trustedrouter/trusted-router/${{ env.VERSION }}/*.jar
+            site/com/trustedrouter/trusted-router/${{ env.VERSION }}/*.pom
+            site/com/trustedrouter/trusted-router/${{ env.VERSION }}/*.module
+            site/com/trustedrouter/trusted-router/maven-metadata.xml
+      - name: Commit
+        working-directory: site
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add com
+          git commit -m "Publish com.trustedrouter:trusted-router:$VERSION"
+          git push origin HEAD:refs/heads/maven-repository
+
+  deploy:
+    needs: record
+    permissions:
+      contents: read
+      attestations: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/maven-site.yml
 
   github-release:
-    needs: maven-central
+    needs: deploy
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -48,7 +177,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "Release page already exists: $RELEASE_TAG"
@@ -56,4 +184,4 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
             --title "TrustedRouter Java SDK $RELEASE_TAG" \
-            --notes "Published on Maven Central: https://central.sonatype.com/artifact/com.trustedrouter/trusted-router/${RELEASE_TAG#v}"
+            --notes "Install \`com.trustedrouter:trusted-router:${RELEASE_TAG#v}\` from https://maven.trustedrouter.com ([how](https://github.com/Lore-Hex/trusted-router-java#install))."

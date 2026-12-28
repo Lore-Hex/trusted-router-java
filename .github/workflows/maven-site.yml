@@ -1,0 +1,78 @@
+name: Maven site
+
+# Serves the branch maven-repository at https://maven.trustedrouter.com. A release calls it. Run it by
+# hand from main if a deployment failed or the front page changed; it publishes no version.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: maven-site
+      cancel-in-progress: false
+      queue: max
+    environment:
+      name: github-pages
+      url: https://maven.trustedrouter.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/maven-repository
+          path: site
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse files that were changed after they were published
+        run: tools/scripts/unchanged_files.sh site
+      - name: Accept only complete versions that the release workflow published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/scripts/add_release.py --site site
+          cd site/com/trustedrouter/trusted-router
+          for file in maven-metadata.xml */*.{jar,pom,module}; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+      - name: Collect the checked files and the front page, and nothing else
+        run: |
+          mkdir public
+          cp -R site/com public/com
+          cp tools/maven-repository/index.html public/index.html
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          # A name per attempt: the deploy step refuses two artifacts of one name.
+          name: github-pages-${{ github.run_attempt }}
+          path: public
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Compare every public jar with the checked one
+        working-directory: public
+        run: |
+          for file in com/trustedrouter/trusted-router/*/*.jar; do
+            attempt=1
+            until curl -fsS --max-time 20 -o ../served.jar "https://maven.trustedrouter.com/$file" \
+              && cmp ../served.jar "$file"; do
+              if [ "$attempt" -ge 30 ]; then
+                echo "https://maven.trustedrouter.com/$file is not the file that was published"
+                exit 1
+              fi
+              attempt=$((attempt + 1))
+              sleep 10
+            done
+            echo "Served: $file"
+          done

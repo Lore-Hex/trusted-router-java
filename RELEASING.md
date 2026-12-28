@@ -1,33 +1,50 @@
 # Releasing
 
-Releases are built from versioned Git tags by `.github/workflows/release.yml` and published to Maven
-Central as `com.trustedrouter:trusted-router`.
+`.github/workflows/release.yml` builds a release from its version tag and publishes it as
+`com.trustedrouter:trusted-router` in our Maven repository, https://maven.trustedrouter.com.
 
-## One-time Maven Central setup
+## Where the repository lives
 
-1. Create or use the Lore Hex Corp account in the Maven Central Publisher Portal.
-2. Verify ownership of the `com.trustedrouter` namespace.
-3. Generate a Central Portal publishing token.
-4. Generate a password-protected OpenPGP signing key for releases.
-5. Add these GitHub Actions secrets:
-   - `MAVEN_CENTRAL_USERNAME`
-   - `MAVEN_CENTRAL_PASSWORD`
-   - `SIGNING_KEY_ID`
-   - `SIGNING_KEY`
-   - `SIGNING_KEY_PASSWORD`
+- The branch `maven-repository` holds the files, in the usual Maven layout. A ruleset forbids deleting
+  the branch and rewriting its history.
+- GitHub Pages serves the folder `com` of the branch, plus the front page `maven-repository/index.html`.
+  `.github/workflows/maven-site.yml` deploys them. The Pages source is "GitHub Actions", and the
+  environment `github-pages` accepts `main` and tags `v*`.
+- The DNS record is `maven.trustedrouter.com`, a CNAME to `lore-hex.github.io`, in `infra/` of
+  Lore-Hex/quill-router.
 
-`SIGNING_KEY` contains the ASCII-armored private key. Keep the private signing key out of the
-repository and local build logs.
+It needs no account, password or signing key. GitHub's build attestations record that the release workflow
+made the jars, their descriptions and the list of versions; the README shows the check. For a release that
+was started by hand, the attestation names the commit of `main` that ran the workflow, and the log names
+the tag that was built.
 
 ## Release procedure
 
-1. Update `TrustedRouter.VERSION`, `CHANGELOG.md`, README dependency examples, and the default
-   `VERSION_NAME` together.
+1. Update together: `TrustedRouter.VERSION`, `CHANGELOG.md`, the install lines and the download and
+   attestation commands in the README, the default `VERSION_NAME`, and the version in
+   `scripts/extract_examples.py`, `scripts/consumer_check.py` and `scripts/consumer_mutation_check.py`.
 2. Run `./gradlew clean check javadoc generatePomFileForMavenPublication`.
 3. Inspect the generated POM and release diff.
-4. Create and push an annotated tag such as `v0.1.0` from a green `main` commit.
-5. Confirm the release workflow publishes and Maven Central reports the deployment as published.
+4. Create and push an annotated tag such as `v0.5.2` from a green `main` commit.
+5. Confirm that the release workflow succeeds. It compares every public jar with the published one.
 6. Resolve `com.trustedrouter:trusted-router:<version>` from clean Java and Android samples before
    announcing the release.
 
-Never republish a changed artifact under an existing version.
+A published version never changes. `scripts/add_release.py` stops a release that would touch the files of
+an older one, and `scripts/unchanged_files.sh` stops every release and deployment if a commit on the
+branch ever changed or removed one. A deployment also needs every version to be complete, and the list of
+versions and every jar and description to have the release workflow's attestation. Nothing else on the
+branch reaches the site.
+
+If the site did not deploy, use "Re-run failed jobs" on the workflow run, or fix the cause on `main` and
+run the workflow "Maven site" from there. That workflow makes no release page, so add it with
+`gh release create <tag> --verify-tag --generate-notes`.
+
+If a tag from v0.5.1 on was never published, run the workflow "Release" by hand from `main` with that tag.
+
+## Maven Central
+
+We do not publish there. Since October 2026 its [terms](https://central.sonatype.org/publish/producer-terms/)
+count an SDK for a paid service as commercial use, which needs a paid plan. The build is still set up for
+it: `./gradlew publishAndReleaseToMavenCentral` works once a verified namespace, a publishing token and
+a signing key exist.

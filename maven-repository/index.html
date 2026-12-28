@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrustedRouter Maven repository</title>
+<meta name="description" content="The Maven repository of the TrustedRouter SDK for Java, Kotlin and Android.">
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.6 system-ui, sans-serif; max-width: 44rem; margin: 3rem auto; padding: 0 1.25rem; }
+h1 { font-size: 1.6rem; line-height: 1.25; }
+pre { overflow-x: auto; padding: 1rem; border: 1px solid #8886; border-radius: 8px; font-size: .875rem; }
+</style>
+</head>
+<body>
+<h1>TrustedRouter Maven repository</h1>
+<p>This is where build tools download the <a href="https://trustedrouter.com">TrustedRouter</a> SDK for
+Java, Kotlin and Android. In a Gradle build, add it to your <code>build.gradle.kts</code>:</p>
+<pre><code>repositories {
+    mavenCentral()
+    maven("https://maven.trustedrouter.com") {
+        content { includeGroup("com.trustedrouter") }
+    }
+}
+
+dependencies {
+    implementation("com.trustedrouter:trusted-router:VERSION")
+}</code></pre>
+<p>Replace <code>VERSION</code> with one from the
+<a href="/com/trustedrouter/trusted-router/maven-metadata.xml">list of versions</a>. Android
+and Maven need other lines, which the
+<a href="https://github.com/Lore-Hex/trusted-router-java#install">README</a> shows.</p>
+</body>
+</html>
