@@ -130,6 +130,15 @@ jobs:
         with:
           name: maven-files
           path: built/com
+      - name: Refuse a list of versions that this workflow did not write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          list=site/com/trustedrouter/trusted-router/maven-metadata.xml
+          if [ -e site/com ]; then
+            gh attestation verify "$list" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          fi
       - name: Accept one new version and nothing else
         run: python3 tools/scripts/add_release.py --site site --built built --version "$VERSION"
       - name: Attest where the files were built

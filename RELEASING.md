@@ -26,7 +26,7 @@ the tag that was built.
 2. Run `./gradlew clean check javadoc generatePomFileForMavenPublication`.
 3. Inspect the generated POM and release diff.
 4. Create and push an annotated tag such as `v0.5.2` from a green `main` commit.
-5. Confirm that the release workflow succeeds. It compares the public jar with the one it built.
+5. Confirm that the release workflow succeeds. It compares every public jar with the published one.
 6. Resolve `com.trustedrouter:trusted-router:<version>` from clean Java and Android samples before
    announcing the release.
 
@@ -37,8 +37,10 @@ versions and every jar and description to have the release workflow's attestatio
 branch reaches the site.
 
 If the site did not deploy, use "Re-run failed jobs" on the workflow run, or fix the cause on `main` and
-run the workflow "Maven site" from there. If a tag from v0.5.1 on was never published, run the workflow
-"Release" by hand from `main` with that tag.
+run the workflow "Maven site" from there. That workflow makes no release page, so add it with
+`gh release create <tag> --verify-tag --generate-notes`.
+
+If a tag from v0.5.1 on was never published, run the workflow "Release" by hand from `main` with that tag.
 
 ## Maven Central
 

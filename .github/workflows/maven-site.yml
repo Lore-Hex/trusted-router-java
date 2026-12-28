@@ -60,18 +60,19 @@ jobs:
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
-      - name: Check what the public address serves
+      - name: Compare every public jar with the checked one
+        working-directory: public
         run: |
-          package=com/trustedrouter/trusted-router
-          version="$(sed -n 's:.*<release>\(.*\)</release>.*:\1:p' "public/$package/maven-metadata.xml")"
-          file="$package/$version/trusted-router-$version.jar"
-          for attempt in $(seq 1 30); do
-            if curl -fsS --max-time 20 -o served.jar "https://maven.trustedrouter.com/$file" \
-              && cmp served.jar "public/$file"; then
-              echo "Served: $file"
-              exit 0
-            fi
-            sleep 10
+          for file in com/trustedrouter/trusted-router/*/*.jar; do
+            attempt=1
+            until curl -fsS --max-time 20 -o ../served.jar "https://maven.trustedrouter.com/$file" \
+              && cmp ../served.jar "$file"; do
+              if [ "$attempt" -ge 30 ]; then
+                echo "https://maven.trustedrouter.com/$file is not the file that was published"
+                exit 1
+              fi
+              attempt=$((attempt + 1))
+              sleep 10
+            done
+            echo "Served: $file"
           done
-          echo "https://maven.trustedrouter.com/$file is not the file that was published"
-          exit 1
