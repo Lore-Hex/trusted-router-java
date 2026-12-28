@@ -139,6 +139,7 @@ jobs:
             site/com/trustedrouter/trusted-router/${{ env.VERSION }}/*.jar
             site/com/trustedrouter/trusted-router/${{ env.VERSION }}/*.pom
             site/com/trustedrouter/trusted-router/${{ env.VERSION }}/*.module
+            site/com/trustedrouter/trusted-router/maven-metadata.xml
       - name: Commit
         working-directory: site
         run: |
@@ -149,63 +150,13 @@ jobs:
           git push origin HEAD:refs/heads/maven-repository
 
   deploy:
-    needs: [build, record]
-    runs-on: ubuntu-latest
+    needs: record
     permissions:
       contents: read
       attestations: read
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: https://maven.trustedrouter.com
-    env:
-      VERSION: ${{ needs.build.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: tools
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/maven-repository
-          path: site
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Refuse files that were changed after they were published
-        run: tools/scripts/unchanged_files.sh site
-      - name: Accept only complete versions that this workflow published
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 tools/scripts/add_release.py --site site
-          for file in site/com/trustedrouter/trusted-router/*/*.{jar,pom,module}; do
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
-          done
-      - name: Add the front page
-        run: cp tools/maven-repository/index.html site/index.html
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          # A name per attempt: the deploy step refuses two artifacts of one name.
-          name: github-pages-${{ github.run_attempt }}
-          path: site
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-        with:
-          artifact_name: github-pages-${{ github.run_attempt }}
-      - name: Check what the public address serves
-        run: |
-          file="com/trustedrouter/trusted-router/$VERSION/trusted-router-$VERSION.jar"
-          for attempt in $(seq 1 30); do
-            if curl -fsS --max-time 20 -o served.jar "https://maven.trustedrouter.com/$file" \
-              && cmp served.jar "site/$file"; then
-              echo "Served: $file"
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "https://maven.trustedrouter.com/$file is not the file that was published"
-          exit 1
+    uses: ./.github/workflows/maven-site.yml
 
   github-release:
     needs: deploy

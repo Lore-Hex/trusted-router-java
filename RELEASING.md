@@ -7,14 +7,16 @@
 
 - The branch `maven-repository` holds the files, in the usual Maven layout. A ruleset forbids deleting
   the branch and rewriting its history.
-- GitHub Pages serves the branch, plus the front page `maven-repository/index.html`. The Pages source is
-  "GitHub Actions", and the environment `github-pages` accepts `main` and tags `v*`.
+- GitHub Pages serves the folder `com` of the branch, plus the front page `maven-repository/index.html`.
+  `.github/workflows/maven-site.yml` deploys them. The Pages source is "GitHub Actions", and the
+  environment `github-pages` accepts `main` and tags `v*`.
 - The DNS record is `maven.trustedrouter.com`, a CNAME to `lore-hex.github.io`, in `infra/` of
   Lore-Hex/quill-router.
 
 It needs no account, password or signing key. GitHub's build attestations record that the release workflow
-made the jars and their descriptions; the README shows the check. For a release that was started by hand, the
-attestation names the commit of `main` that ran the workflow, and the log names the tag that was built.
+made the jars, their descriptions and the list of versions; the README shows the check. For a release that
+was started by hand, the attestation names the commit of `main` that ran the workflow, and the log names
+the tag that was built.
 
 ## Release procedure
 
@@ -30,11 +32,13 @@ attestation names the commit of `main` that ran the workflow, and the log names 
 
 A published version never changes. `scripts/add_release.py` stops a release that would touch the files of
 an older one, and `scripts/unchanged_files.sh` stops every release and deployment if a commit on the
-branch ever changed or removed one. A deployment also needs every version to be complete and every jar and
-description to have the release workflow's attestation, so nothing else on the branch reaches the site.
+branch ever changed or removed one. A deployment also needs every version to be complete, and the list of
+versions and every jar and description to have the release workflow's attestation. Nothing else on the
+branch reaches the site.
 
-If the site did not deploy, use "Re-run failed jobs" on the workflow run. If a tag from v0.5.1 on was never
-published, run the workflow by hand from `main` with that tag.
+If the site did not deploy, use "Re-run failed jobs" on the workflow run, or fix the cause on `main` and
+run the workflow "Maven site" from there. If a tag from v0.5.1 on was never published, run the workflow
+"Release" by hand from `main` with that tag.
 
 ## Maven Central
 
