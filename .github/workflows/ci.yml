@@ -84,6 +84,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
+      - name: Test the check of a new release
+        run: python3 scripts/add_release_test.py
       - name: Validate publication metadata
         run: ./gradlew consumerCheck -PlocalPublication
       - name: Consumer negative controls

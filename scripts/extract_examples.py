@@ -62,11 +62,15 @@ def main():
                 check = 'evaluated in scratch Gradle consumer'
             elif language == 'xml':
                 xml = ET.fromstring(code)
-                assert xml.tag == 'dependency', origin
-                assert xml.findtext('groupId') == 'com.trustedrouter', origin
-                assert xml.findtext('artifactId') == 'trusted-router', origin
-                assert xml.findtext('version') == '0.5.1', origin
-                check = 'parsed and matched to published Maven coordinates'
+                if xml.tag == 'repository':
+                    assert xml.findtext('url') == 'https://maven.trustedrouter.com', origin
+                    check = 'parsed and matched to the Maven repository'
+                else:
+                    assert xml.tag == 'dependency', origin
+                    assert xml.findtext('groupId') == 'com.trustedrouter', origin
+                    assert xml.findtext('artifactId') == 'trusted-router', origin
+                    assert xml.findtext('version') == '0.5.1', origin
+                    check = 'parsed and matched to published Maven coordinates'
             elif language in ('bash', 'sh'):
                 # Syntax-check shell snippets only where a POSIX bash exists: on Windows,
                 # `bash` resolves to the WSL launcher, which fails without a distribution.
