@@ -234,7 +234,7 @@ mavenPublishing {
         inceptionYear.set("2026")
         properties.putAll(mapOf(
             "maven.compiler.release" to "17",
-            "documentation.url" to "https://javadoc.io/doc/com.trustedrouter/trusted-router",
+            "documentation.url" to "https://github.com/Lore-Hex/trusted-router-java#readme",
             "keywords" to "trustedrouter,ai,llm,java,kotlin,android,sdk"
         ))
         url.set("https://trustedrouter.com")

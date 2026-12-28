@@ -63,7 +63,7 @@ class PublicationTests(unittest.TestCase):
             'developers/developer/id': 'lore-hex', 'developers/developer/name': 'Lore Hex Corp',
             'developers/developer/url': 'https://trustedrouter.com',
             'properties/maven.compiler.release': '17',
-            'properties/documentation.url': 'https://javadoc.io/doc/com.trustedrouter/trusted-router',
+            'properties/documentation.url': 'https://github.com/Lore-Hex/trusted-router-java#readme',
             'properties/keywords': 'trustedrouter,ai,llm,java,kotlin,android,sdk',
         }
         for path, value in expected.items():

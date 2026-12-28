@@ -7,29 +7,33 @@
 
 - The branch `maven-repository` holds the files, in the usual Maven layout. A ruleset forbids deleting
   the branch and rewriting its history.
-- GitHub Pages serves the branch, plus the front page `maven-repository/index.html` from `main`. The
-  Pages source is "GitHub Actions", and the environment `github-pages` accepts `main` and tags `v*`.
+- GitHub Pages serves the branch, plus the front page `maven-repository/index.html`. The Pages source is
+  "GitHub Actions", and the environment `github-pages` accepts `main` and tags `v*`.
 - The DNS record is `maven.trustedrouter.com`, a CNAME to `lore-hex.github.io`, in `infra/` of
   Lore-Hex/quill-router.
 
-It needs no account, password or signing key. The workflow records where each file was built with
-GitHub's build attestations, which `gh attestation verify` checks.
+It needs no account, password or signing key. GitHub's build attestations record that the release workflow
+made the jars and their descriptions; the README shows the check. For a release that was started by hand, the
+attestation names the commit of `main` that ran the workflow, and the log names the tag that was built.
 
 ## Release procedure
 
-1. Update `TrustedRouter.VERSION`, `CHANGELOG.md`, README dependency examples, and the default
-   `VERSION_NAME` together.
+1. Update `TrustedRouter.VERSION`, `CHANGELOG.md`, README dependency examples, the default
+   `VERSION_NAME`, and the version in `scripts/extract_examples.py`, `scripts/consumer_check.py` and
+   `scripts/consumer_mutation_check.py` together.
 2. Run `./gradlew clean check javadoc generatePomFileForMavenPublication`.
 3. Inspect the generated POM and release diff.
 4. Create and push an annotated tag such as `v0.1.0` from a green `main` commit.
-5. Confirm that the release workflow succeeds. Its last step compares the public file with the one
-   it built.
+5. Confirm that the release workflow succeeds. It compares the public jar with the one it built.
 6. Resolve `com.trustedrouter:trusted-router:<version>` from clean Java and Android samples before
    announcing the release.
 
-A published version never changes: `scripts/add_release.py` stops a release that would touch the files of
-an older one. If the site did not deploy, use "Re-run failed jobs" on the workflow run. To publish an older
-tag that was never published, run the workflow by hand with that tag.
+A published version never changes. `scripts/add_release.py` stops a release that would touch the files of
+an older one, and `scripts/unchanged_files.sh` stops every release and deployment if a commit on the
+branch ever changed or removed one.
+
+If the site did not deploy, use "Re-run failed jobs" on the workflow run. If a tag from v0.5.1 on was never
+published, run the workflow by hand from `main` with that tag.
 
 ## Maven Central
 

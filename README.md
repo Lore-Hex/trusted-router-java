@@ -45,8 +45,20 @@ dependencies {
 }
 ```
 
-In an Android project, or any build that lists its repositories in `settings.gradle.kts`, put the
-`maven(...)` part in `dependencyResolutionManagement { repositories { ... } }` there.
+An Android project lists its repositories in `settings.gradle.kts` instead. Add the entry there, and only
+the dependency to your module's `build.gradle.kts`:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://maven.trustedrouter.com") {
+            content { includeGroup("com.trustedrouter") }
+        }
+    }
+}
+```
 
 Maven:
 
@@ -65,14 +77,25 @@ Maven:
 </dependency>
 ```
 
-The first goes in `<repositories>` of your `pom.xml`, the second in `<dependencies>`.
+```xml
+<dependency>
+  <groupId>com.squareup.okhttp3</groupId>
+  <artifactId>okhttp-jvm</artifactId>
+  <version>5.3.0</version>
+</dependency>
+```
 
-A published version never changes. To check that a file was built by this repository's release
-workflow, download it and use the GitHub CLI:
+The first goes in `<repositories>` of your `pom.xml`, the other two in `<dependencies>`. Gradle finds
+OkHttp's JVM classes by itself; Maven does not, and without the last entry it fails with
+`NoClassDefFoundError: okhttp3/...` when your program starts.
+
+A published version never changes. To check that this repository's release workflow made a jar, download
+it and use the GitHub CLI:
 
 ```sh
 curl -fO https://maven.trustedrouter.com/com/trustedrouter/trusted-router/0.5.1/trusted-router-0.5.1.jar
-gh attestation verify trusted-router-0.5.1.jar --repo Lore-Hex/trusted-router-java
+gh attestation verify trusted-router-0.5.1.jar --repo Lore-Hex/trusted-router-java \
+  --signer-workflow Lore-Hex/trusted-router-java/.github/workflows/release.yml
 ```
 
 To build and install it from source instead (JDK 17 and `python3`), run
@@ -966,7 +989,7 @@ all Java and Kotlin examples against the built JAR, extracts README/docs code fe
 checks Javadocs with full doclint and zero warnings, and enforces the starting coverage floor.
 `check` also publishes to Maven Local, asserts all publication file lists and metadata,
 and runs a temporary Gradle consumer against a loopback fake server.
-`-PlocalPublication` allows unsigned local verification; release publication still requires signing.
+`-PlocalPublication` builds without a signing key, as our releases do.
 
 The credential-free production trust smoke verifies public status, release metadata, and a fresh
 gateway attestation:

@@ -50,6 +50,12 @@ def main():
                     f'// Extracted verbatim from {origin}\n{IMPORTS}\n{imports}\n'
                     f'final class {name} {{\n{CONTEXT}\nvoid example() throws Exception {{\n{body}\n}}\n}}\n', encoding='utf-8')
                 check = 'javac --release 17 -Xlint:all -Werror against built JAR'
+            elif language == 'kotlin' and code.startswith('dependencyResolutionManagement {'):
+                # The same repository entry as in the build file, which install_check.py runs.
+                entry = re.search(r'maven\("https://maven\.trustedrouter\.com"\) \{.*?\n *\}\n', code, re.S)
+                assert entry, origin
+                assert re.sub(r'\s+', ' ', entry.group()) in re.sub(r'\s+', ' ', source[:match.start()]), origin
+                check = 'same repository entry as in the build file'
             elif language == 'kotlin' and 'dependencies {' not in code:
                 imports = '\n'.join(re.findall(r'^import .*', code, re.M))
                 body = re.sub(r'^import .*\n', '', code, flags=re.M)
@@ -65,6 +71,13 @@ def main():
                 if xml.tag == 'repository':
                     assert xml.findtext('url') == 'https://maven.trustedrouter.com', origin
                     check = 'parsed and matched to the Maven repository'
+                elif xml.findtext('groupId') == 'com.squareup.okhttp3':
+                    # Maven does not follow Gradle's variants, so it needs the JVM artifact of the
+                    # same version by name. scripts/install_check.py runs a project with it.
+                    assert xml.findtext('artifactId') == 'okhttp-jvm', origin
+                    build = (ROOT / 'build.gradle.kts').read_text(encoding='utf-8')
+                    assert f'api("com.squareup.okhttp3:okhttp:{xml.findtext("version")}")' in build, origin
+                    check = "matched to the build's OkHttp version"
                 else:
                     assert xml.tag == 'dependency', origin
                     assert xml.findtext('groupId') == 'com.trustedrouter', origin
